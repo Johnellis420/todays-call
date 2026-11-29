@@ -824,7 +824,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.32.1";
+const APP_VERSION = "1.34.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1219,6 +1219,15 @@ function renderForm(){
 }
 
 /* ================= HISTORY ================= */
+/* Tap a number box and its value is selected, so typing replaces it (sets, reps, weight, cardio, check-in…). */
+(function(){
+  const isNum = el => el && el.tagName==="INPUT" && (el.type==="number" || /^(decimal|numeric)$/.test(el.getAttribute("inputmode")||""));
+  let fresh=null;
+  document.addEventListener("focusin", e=>{ const el=e.target; if(!isNum(el)) return; fresh=el; setTimeout(()=>{ try{ el.select(); if(el.type!=="number") el.setSelectionRange(0, el.value.length); }catch(_){} }, 0); });
+  // keep the selection when the tap's mouseup lands (Safari would otherwise drop the cursor in the middle)
+  document.addEventListener("mouseup", e=>{ if(e.target===fresh){ e.preventDefault(); fresh=null; } });
+  document.addEventListener("touchend", e=>{ if(e.target===fresh) setTimeout(()=>{ try{ fresh&&fresh.select(); }catch(_){} fresh=null; }, 0); }, {passive:true});
+})();
 /* ================= calendar (History) ================= */
 // ☆ hollow = checked in that morning; ★ filled = worked out (lifted or did cardio). A workout day shows ★ even without a check-in.
 let calMonth=null, calSel=null, calRange="30";
@@ -1927,6 +1936,39 @@ function progression(top, feel){
   }
   return {w, reps:Math.min(30, r+1), note: w>0 ? `Beat last time: ${fmtW(w)}×${r} → aim for ${r+1}.` : `Beat last time: ${r} reps → aim for ${r+1}.`};
 }
+// Where a lift falls in the workout changes what you can lift. Done after other sets for the same muscle, it'll
+// be weaker than when it's first (Simão et al. 2012, Sports Med: performance drops for exercises placed later).
+// Compare the work that muscle has already done before this lift today with how much it had done the last time
+// you did the lift, and move the weight about 1% per set of difference (helpers count ½), up to ±10%.
+function priorLoad(name, list){   // list: [{name, sets}] done before this lift
+  const P=Object.keys(musclesOf(name)).filter(k=>musclesOf(name)[k]>=1); if(!P.length) return 0;
+  return list.reduce((a,x)=>{ const m=musclesOf(x.name); return a + (x.sets||1)*Math.max(0,...P.map(k=>m[k]||0)); },0);
+}
+function refPrior(name, date){   // same-muscle sets before this lift in the session its numbers came from
+  const es=liftEntries(date), lk=looseKey(name), i=es.findIndex(e=>looseKey(e.name)===lk); if(i<0) return null;
+  return priorLoad(name, es.slice(0,i).filter(e=>looseKey(e.name)!==lk).map(e=>({name:e.name, sets:e.s||1})));
+}
+function orderAdjust(items, date){
+  const done=[];
+  items.forEach(it=>{
+    const sets=(it.rx && (it.rx.sets + (it.rx.back||0))) || 3;
+    const ref = it.w>0 && !it.bw && !isAssisted(it.name) && !isFixedBar(it.name) && it.st && it.st.last ? refPrior(it.name, it.st.last.date) : null;
+    if(ref!=null){
+      const now=priorLoad(it.name, done), diff=now-ref, f=Math.max(0.9, Math.min(1.1, 1-0.01*diff));
+      const nw=roundW(it.w*f);
+      if(Math.abs(diff)>=2 && nw!==it.w){
+        const k=primaryMus(it.name)[0], m=({shoulders:"shoulder",quads:"quad",hams:"hamstring",glutes:"glute",calves:"calf",abs:"ab"})[k] || (MUS_LABEL[k]||"same-muscle").toLowerCase(), fs=x=>Math.round(x*2)/2;
+        it.txt=it.txt.replace(`<b>${wDisp(it.name,it.w)}</b>`, `<b>${wDisp(it.name,nw)}</b>`);
+        if(it.w2){ const n2=roundW(it.w2*f); it.txt=it.txt.replace(`<b>${wDisp(it.name,it.w2)}</b>`, `<b>${wDisp(it.name,n2)}</b>`); it.w2=n2; }
+        it.txt+=`<div class="ls">${diff>0
+          ? `Later in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so ${fmtW(it.w-nw)} ${U()} lighter than usual.`
+          : `Earlier in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so you're fresher: ${fmtW(nw-it.w)} ${U()} heavier.`}</div>`;
+        it.orderAdj={from:it.w, to:nw, now, ref}; it.w=nw;
+      }
+    }
+    done.push({name:it.name, sets});
+  });
+}
 function buildPlan(date, split, call){
   const p=planList(split, call, date), dl=deloadOf(date);
   if(dl){ p.fbKeep=p.fb; p.fb=null; if(p.added){ p.names=p.names.filter(n=>n!==p.added); p.added=null; } }
@@ -1968,7 +2010,7 @@ function buildPlan(date, split, call){
     }
     if(w>0 && barKind(name) && barKind(name)!=="fixed") txt+=`<div class="ls">Includes the bar (${barKind(name)==="ez" ? (U()==="kg"?"EZ bar ~10 kg":"EZ bar ~25 lb") : (U()==="kg"?"20 kg":"45 lb")})</div>`;
     if(p.added && orig===p.added) txt+=`<div class="ls" style="color:var(--ok)">Added from your feedback</div>`;
-    return {name, orig, rx, w, bw, txt, st};
+    return {name, orig, rx, w, w2, bw, txt, st};
   });
   let names=p.names, items=mk(names, null), fit=null;
   const B=liftBudget(call);
@@ -1988,6 +2030,7 @@ function buildPlan(date, split, call){
   if(Array.isArray(ord) && ord.length){ const pos=n=>{ const k=ord.indexOf(n); return k<0 ? 999 : k; };
     const before=items.map(it=>it.orig).join("|"); items=items.map((it,k)=>[it,k]).sort((x,y)=>pos(x[0].orig)-pos(y[0].orig) || x[1]-y[1]).map(x=>x[0]);
     names=items.map(it=>it.orig); ordered = before!==names.join("|"); }
+  if(!dl) orderAdjust(items, date);
   return {...p, names, items, split, call, deload:dl, fit, ordered, fbNote: fbNote(fb, call, N, half, p.added)};
 }
 /* ================= workout timer ================= */
@@ -2863,10 +2906,22 @@ function weekPlan(start){
   let nxt = st[0].done && S.includes(st[0].done) ? S[(S.indexOf(st[0].done)+1)%S.length] : nextSplit(start);
   // Days you picked keep your pick; the rest of the rotation fills in around them so no split day gets lost.
   st.forEach(x=>{ if(x.done) x.split=x.done; else if(x.train && pinnedSplit(x.d)){ x.split=pinnedSplit(x.d); x.pinned=true; } else if(x.train && wkSplit(x.d)){ x.split=wkSplit(x.d); x.wkd=true; } });
-  const auto=st.filter(x=>x.train && !x.split), pinCount={}; st.forEach(x=>{ if(x.pinned) pinCount[x.split]=(pinCount[x.split]||0)+1; });
-  let i=S.indexOf(nxt); const seq=[];
-  for(let guard=0; seq.length<auto.length && guard<200; guard++, i++){ const sp=S[((i%S.length)+S.length)%S.length]; if(pinCount[sp]>0 && guard<S.length*2){ pinCount[sp]--; continue; } seq.push(sp); }
-  auto.forEach((x,k)=>x.split=seq[k]);
+  // The rotation picks up right after the day before it, including a day you overrode: pick Lower today and
+  // tomorrow is Chest/Biceps, not another leg day. It won't repeat the previous day's split, the next day's
+  // pick, or a split you've already picked later this week (when there's another option).
+  const T=st.map((x,i)=>i).filter(i=>st[i].train);
+  let prev=null;
+  T.forEach((i,k)=>{
+    const x=st[i]; if(x.split){ prev=x.split; return; }
+    const start0 = prev ? (S.indexOf(prev)+1)%S.length : Math.max(0,S.indexOf(nxt));
+    const nextFixed = T[k+1]!=null ? st[T[k+1]] : null;
+    const later=new Set(T.slice(k+1).map(j=>st[j]).filter(y=>y.pinned||y.wkd).map(y=>y.split));
+    const order=[...Array(S.length)].map((_,n)=>S[(start0+n)%S.length]);
+    const ok=sp=>sp!==prev && !(nextFixed && nextFixed.split===sp);
+    const recent=new Set(T.slice(Math.max(0,k-Math.max(1,S.length-2)),k).map(j=>st[j].split));   // done in the last few training days
+    x.split = order.find(sp=>ok(sp) && !later.has(sp) && !recent.has(sp)) || order.find(sp=>ok(sp) && !later.has(sp)) || order.find(ok) || order[0];
+    prev=x.split;
+  });
   st.forEach((x,i)=>{ if(x.train && st[i+1] && !st[i+1].train) x.heavyOk=true; });
   const covered=new Set(st.filter(x=>x.train).map(x=>x.split));
   return {days:st, missing:S.filter(s=>!covered.has(s)), target, prior, first:nxt};
@@ -3340,7 +3395,7 @@ function renderPlan(a){
     ${noStretch.length?`<div class="src" style="color:var(--hyper);margin-top:-2px">↔ No stretch-position move for ${noStretch.map(m=>MUS_LABEL[m].toLowerCase()).join(" or ")} today. Studies suggest loading a muscle while it's stretched adds growth, so consider swapping one exercise for ${noStretch.map(stretchSug).join("; or ")}. ⇄ Swap lists stretch options first.</div>`:""}
     ${plan.items.length>1?`<div class="ordbar"><button type="button" class="ordb freak" onclick="askFreaky()">🎲 Get freaky</button><button type="button" class="ordb ${reorderOn?"on":""}" onclick="toggleReorder()">${reorderOn?"✓ Done":"↕ Reorder"}</button>${plan.ordered?`<button type="button" class="ordb" onclick="resetOrder()">↺ Reset order</button>`:""}</div>`:""}
     ${(()=>{ if(!plan.ordered) return ""; const main = call==="comp" ? plan.items.findIndex(it=>it.rx && it.rx.kind==="top") : -1;
-      return main>0 ? `<div class="src" style="color:#e8b04a;margin-top:-2px">Heads up: your main lift (${esc(plan.items[main].name)}) is now #${main+1}, so it may feel heavier after the others. Same weights, so ease off if form slips.</div>` : `<div class="src" style="margin-top:-2px">Your order for today. Next time goes back to normal.</div>`; })()}
+      return main>0 ? `<div class="src" style="color:#e8b04a;margin-top:-2px">Heads up: your main lift (${esc(plan.items[main].name)}) is now #${main+1}, so it'll feel heavier after the others. Weights below are adjusted for the new order; ease off more if form slips.</div>` : `<div class="src" style="margin-top:-2px">Your order for today. Weights are adjusted for where each lift falls. Next time goes back to normal.</div>`; })()}
     ${plan.items.map((it,i)=>{
       const inPlan=new Set(plan.items.map(x=>x.name.toLowerCase()));
       const mineAlts=(plan.pool||[]).filter(a=>!inPlan.has(a.toLowerCase())).slice(0,4);
@@ -3365,7 +3420,7 @@ function renderPlan(a){
   </div>`;
   currentPlan=plan;
 }
-// Today's exercise order: "Get freaky" (random) or your own order. Only the order changes; sets, reps and weights stay with each exercise.
+// Today's exercise order: "Get freaky" (random) or your own order. Sets and reps stay with each exercise; weights shift for position (orderAdjust).
 const dayOrder = () => (prefs.dayOrder && typeof prefs.dayOrder==="object") ? prefs.dayOrder : {};
 let reorderOn=false;
 function saveOrder(list){
