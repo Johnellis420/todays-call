@@ -827,7 +827,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.37.0";
+const APP_VERSION = "1.37.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2916,16 +2916,17 @@ function weekPlan(start){
   if(done0 && done0!=="Rest"){ st[0].train=true; st[0].done=done0; }
   else if(done0==="Rest"){ st[0].train=false; st[0].rested=true; }
   // No rest planned for today? Your check-in decides: a rest call makes today the rest day and the split shifts a day.
-  else if(!st[0].off && logs[start] && logs[start].call==="rest" && typeof logs[start].score==="number"){ st[0].train=false; st[0].ciRest=true; st[0].score=logs[start].score; }
+  else if(!st[0].off && !pinnedSplit(start) && logs[start] && logs[start].call==="rest" && typeof logs[start].score==="number"){ st[0].train=false; st[0].ciRest=true; st[0].score=logs[start].score; }
   const prior=trainStreak(start);
   const runs=()=>{ const out=[]; let r=null; st.forEach((x,i)=>{ if(x.train){ if(!r){ r={a:i, b:i}; out.push(r); } else r.b=i; } else r=null; });
     out.forEach(r=>r.len=(r.b-r.a+1)+(r.a===0?prior:0)); return out; };
   const nTrain=()=>st.filter(x=>x.train).length;
   // 1) If you set fewer days a week, spread suggested rests through the longest stretches.
   for(let guard=0; guard<7 && !wkMap() && nTrain()>target; guard++){
-    const R=runs(); if(!R.length) break;
+    const free=i=>!st[i].done && !pinnedSplit(st[i].d);
+    const R=runs().filter(r=>{ for(let i=r.a;i<=r.b;i++) if(free(i)) return true; return false; }); if(!R.length) break;
     const longest=R.sort((x,y)=>(y.b-y.a)-(x.b-x.a) || y.a-x.a)[0];
-    const cand=[]; for(let i=longest.a;i<=longest.b;i++) if(!st[i].done) cand.push(i);
+    const cand=[]; for(let i=longest.a;i<=longest.b;i++) if(!st[i].done && !pinnedSplit(st[i].d)) cand.push(i);   // a day you picked is never turned back into a rest
     if(!cand.length) break;
     const mid=(longest.a+longest.b)/2, dist=i=>Math.abs(i-mid)+(i===0?2:0);   // prefer not to tell you to rest today
     const pick=cand.sort((x,y)=>dist(x)-dist(y))[0]; st[pick].train=false; st[pick].sug=true;
@@ -2934,7 +2935,7 @@ function weekPlan(start){
   for(let guard=0; guard<7; guard++){
     const r=runs().find(r=>r.len>6); if(!r) break;
     const at=Math.min(r.b, r.a + 6 - (r.a===0?prior:0));
-    let k=at; while(k>=r.a && st[k].done) k--; if(k<r.a) break;
+    let k=at; while(k>=r.a && (st[k].done || pinnedSplit(st[k].d))) k--; if(k<r.a) break;   // you can override the 7-in-a-row rest by picking that day
     st[k].train=false; st[k].due=true;
   }
   let nxt = st[0].done && S.includes(st[0].done) ? S[(S.indexOf(st[0].done)+1)%S.length] : nextSplit(start);
