@@ -205,6 +205,8 @@
   .delta{font-size:13px;margin-top:8px;color:var(--muted)}
   /* plan */
   .plan .src{font-size:12.5px;color:var(--faint);margin:-2px 0 10px}
+  .px.addx .i{background:transparent;border:1.5px dashed var(--accent);color:var(--accent);font-weight:700}
+  .px.addx .nm{color:var(--accent)}
   .px{display:grid;grid-template-columns:24px 1fr auto;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--line);cursor:pointer}
   .px:first-of-type{border-top:0}
   .px .i{width:24px;height:24px;border-radius:7px;background:var(--panel2);color:var(--muted);font:700 12px Inter;display:flex;align-items:center;justify-content:center}
@@ -825,7 +827,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.35.0";
+const APP_VERSION = "1.36.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3434,6 +3436,7 @@ function renderPlan(a){
           <label><input type="checkbox" id="swRemember"> Always use my pick instead of ${esc(it.orig)}</label>
           <div class="altline">Not sure how to do one? ${alts.slice(0,4).map(a=>`<a href="${howTo(a)}" target="_blank" rel="noopener">${esc(a)}</a>`).join(" · ")}</div></div>`:""}
       </div>`; }).join("")}
+    ${extrasBlock(plan)}
     <div class="hint">${call==="comp"?"Stop each set with 1–2 reps left. Rest 2–3 min on the top set.":plan.mine?"Beat last time with clean form. If it turns into a grind, matching last time is a win. Rest 60–90 sec.":"Stop each set with about 2 reps left. Rest 60–90 sec."}
       ${anyMissing?" Lifts without a weight get one once you've logged them.":""} Tap an exercise to log it.</div>
   </div>`;
@@ -3468,6 +3471,31 @@ function moveEx(i, d){
 }
 function toggleReorder(){ reorderOn=!reorderOn; openSwap=null; renderCall(); }
 function resetOrder(){ saveOrder(null); reorderOn=false; toast("Back to the planned order"); renderCall(); }
+// Extras: anything you logged today that wasn't on the plan shows under it, and ➕ adds another.
+let addOpen=false;
+function extrasBlock(plan){
+  const es=liftEntries(form.date), inPlan=new Set(plan.items.flatMap(x=>[x.name.toLowerCase(), x.orig.toLowerCase()]));
+  const extra=[...new Set(es.filter(e=>!e.forPlan && !inPlan.has(e.name.toLowerCase())).map(e=>e.name))];
+  const N=plan.items.length;
+  const rows=extra.map((n,k)=>{ const sets=es.filter(e=>e.name===n); return `<div class="px" onclick="openExtra('${jsq(n)}')">
+      <div class="i done">✓</div>
+      <div><div class="nm">${esc(n)} <span class="stag" style="color:var(--ok)">added</span></div><div class="rx">${esc(setsText(sets))}</div></div><div class="go">›</div></div>`; }).join("");
+  const have=new Set([...inPlan, ...extra.map(n=>n.toLowerCase())]);
+  const sug=[...new Set([...(plan.pool||[]), ...splitPool(plan.split)])].filter(n=>!have.has(n.toLowerCase())).slice(0,8);
+  return `${extra.length?`<div class="src" style="margin:10px 0 -4px">Added today</div>`:""}${rows}
+    <div class="px addx" onclick="toggleAdd()"><div class="i">＋</div><div><div class="nm">Add an exercise</div><div class="rx">${addOpen?"Pick one or type your own":"Anything extra you do today shows up here"}</div></div><div class="go">${addOpen?"×":"›"}</div></div>
+    ${addOpen?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${sug.map(n=>`<button type="button" onclick="openExtra('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}</small></button>`).join("")}<button type="button" onclick="openExtra('')">✏️ Type my own</button></div></div>`:""}`;
+}
+function splitPool(sp){   // everything you've done on this split day before, most recent first
+  const out=[]; Object.keys(lifts).filter(d=>d<form.date && splitOfDate(d)===sp).sort().reverse().forEach(d=>liftEntries(d).forEach(e=>{ if(!out.includes(e.name)) out.push(e.name); })); return out;
+}
+function toggleAdd(){ addOpen=!addOpen; renderCall(); }
+function openExtra(name){
+  addOpen=false; liftDate=form.date; showView("lifts"); planCtx=null;
+  const i=document.getElementById("exName"); i.value=name;
+  if(name){ prefilledFor=(canonName(name)||"").toLowerCase(); prefill(name); } else { document.getElementById("wIn").value=""; document.getElementById("rIn").value=""; document.getElementById("sIn").value=1; }
+  setWLabel(); renderLastTime(); window.scrollTo(0,0); if(!name) setTimeout(()=>i.focus(),50);
+}
 let planCtx=null;   // the plan slot you opened from Today, so a substitute you log counts for it
 function openLift(i){
   const it=currentPlan?.items[i]; if(!it) return;
