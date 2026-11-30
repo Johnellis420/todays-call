@@ -827,7 +827,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.36.0";
+const APP_VERSION = "1.37.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1439,7 +1439,10 @@ function allNames(){
   return [...seen.values()];
 }
 // "Close Grip Bench", "close-grip bench press" and "CG Bench Press" are the same lift
-const looseKey = n => normEx(String(n).replace(/\bcg\b/ig,"close grip")).replace(/press$/,"");
+// ...but seated and standing stay separate lifts (you press less standing), so "Sitting Barbell Shoulder Press" and
+// "Standing Barbell Shoulder Press" each keep their own history.
+const posture = n => /\b(seated|sitting)\b/i.test(n) ? "|seated" : /\bstanding\b/i.test(n) ? "|standing" : "";
+const looseKey = n => normEx(String(n).replace(/\bcg\b/ig,"close grip")).replace(/press$/,"") + posture(n);
 function sessions(name){
   const k=name.toLowerCase(), lk=looseKey(name);
   return Object.keys(lifts).sort().map(d=>{
@@ -1886,14 +1889,24 @@ function recentStats(name, before){
 // No history on this exact lift: estimate it from one you have logged. Rough ratios of 1-rep strength;
 // close grip runs ~5-10% under regular bench (Saeterbakken 2021), a pair of dumbbells ~15-20% under the barbell (Saeterbakken 2011).
 const BENCH=/^(barbell |flat )?bench( press)?$|^flat (barbell )?bench/i, INC_BB=/incline (barbell )?bench( press)?$|incline barbell/i, OHP_BB=/(barbell|military|standing|seated|sitting).*(shoulder|overhead) press|^overhead press$/i;
-const RELATED=[   // [this lift, [[a lift you've logged, ratio], ...]]
+// Seated vs standing presses: standing takes balance and bracing, so you press less. Saeterbakken & Fimland 2013 (JSCR):
+// standing dumbbell had the lowest 1-RM of the four, seated barbell the highest (roughly 7-10% gaps). Curls: no good
+// evidence standing is weaker (you can sway a little), so curls get no adjustment.
+const SEATED=/seated|sitting/i, DB_OHP=/(db|dumbbell).*(shoulder|overhead) press|(shoulder|overhead) press.*(db|dumbbell)|^(seated|sitting|standing) (db|dumbbell) press$|arnold/i;
+const SEAT_DB={test:n=>DB_OHP.test(n)&&SEATED.test(n)}, STAND_DB={test:n=>DB_OHP.test(n)&&/standing/i.test(n)}, ANY_DB={test:n=>DB_OHP.test(n)};
+const SEAT_BB={test:n=>OHP_BB.test(n)&&!DB_OHP.test(n)&&SEATED.test(n)}, STAND_BB={test:n=>OHP_BB.test(n)&&!DB_OHP.test(n)&&!SEATED.test(n)};
+const SIT_NOTE="Standing presses run about 7–10% lighter than seated, since you have to balance and brace.";
+const RELATED=[   // [this lift, [[a lift you've logged, ratio, why], ...]]
   [/close.?grip.*bench|\bcg bench/i, [[BENCH,0.9],[INC_BB,1.05]]],
   [/incline.*(barbell|bench press)/i, [[BENCH,0.82]]],
   [/(db|dumbbell).*incline.*press|incline.*(db|dumbbell).*press/i, [[INC_BB,0.4],[BENCH,0.34]]],
   [/(db|dumbbell).*(bench|chest|flat) press/i, [[BENCH,0.4],[/(db|dumbbell).*incline.*press|incline (db|dumbbell) press/i,1.15]]],
   [BENCH, [[/close.?grip.*bench/i,1.1],[INC_BB,1.22],[/(db|dumbbell).*incline.*press|incline (db|dumbbell) press/i,2.1]]],
-  [/(db|dumbbell).*(shoulder|overhead) press/i, [[OHP_BB,0.4]]],
-  [OHP_BB, [[/(db|dumbbell).*(shoulder|overhead) press/i,2.4],[BENCH,0.62]]],
+  [STAND_DB, [[SEAT_DB,0.9,SIT_NOTE],[ANY_DB,0.93,SIT_NOTE],[SEAT_BB,0.36,SIT_NOTE],[STAND_BB,0.39]]],
+  [SEAT_DB, [[STAND_DB,1.11,SIT_NOTE],[ANY_DB,1],[SEAT_BB,0.4],[STAND_BB,0.43,SIT_NOTE]]],
+  [ANY_DB, [[SEAT_DB,0.97],[STAND_DB,1.05],[SEAT_BB,0.4],[STAND_BB,0.43]]],
+  [SEAT_BB, [[STAND_BB,1.08,SIT_NOTE],[ANY_DB,2.4],[BENCH,0.67]]],
+  [STAND_BB, [[SEAT_BB,0.93,SIT_NOTE],[STAND_DB,2.55],[ANY_DB,2.3,SIT_NOTE],[BENCH,0.62]]],
   [/front squat/i, [[/back squat|^(barbell )?squat$/i,0.8]]],
   [/(romanian|\brdl\b)/i, [[/^(barbell |conventional )?deadlift$/i,0.7]]],
   [/(db|dumbbell).*row/i, [[/barbell row|bent.?over row/i,0.45]]],
@@ -1902,7 +1915,7 @@ const loggedNames = () => [...new Set(Object.keys(lifts).flatMap(d=>liftEntries(
 function relatedStats(name, before){
   const r=RELATED.find(([re])=>re.test(name)); if(!r) return null;
   const mine=loggedNames().filter(n=>looseKey(n)!==looseKey(name) && !isAssisted(n));
-  for(const [re,ratio] of r[1]) for(const src of mine.filter(n=>re.test(n))){ const st=recentStats(src, before); if(st && st.e1>0) return {e1:st.e1*ratio, from:src, ratio}; }
+  for(const [re,ratio,why] of r[1]) for(const src of mine.filter(n=>re.test(n))){ const st=recentStats(src, before); if(st && st.e1>0) return {e1:st.e1*ratio, from:src, ratio, why}; }
   return null;
 }
 function roundW(w){
@@ -2007,7 +2020,7 @@ function buildPlan(date, split, call){
       txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight (add weight if that's easy)`;
     } else if(!isAssisted(name) && (rel=relatedStats(name, date))){
       w=wFor(rel.e1, rx.reps, rx.rir);
-      txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from your ${rel.from}, so treat set 1 as a feeler and adjust.</div>`;
+      txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from your ${rel.from}${rel.why?`. ${rel.why}`:""}${rel.why?" Treat":", so treat"} set 1 as a feeler and adjust.</div>`;
     } else {
       txt=`${rx.label}, pick a weight you could do ~${rx.reps+rx.rir} times`;
     }
