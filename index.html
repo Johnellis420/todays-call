@@ -464,6 +464,7 @@
 <!-- TODAY -->
 <section id="viewToday">
   <div id="callCard" class="call empty"></div>
+  <div id="backupCard"></div>
   <div id="deloadCard"></div>
   <div id="planCard"></div>
   <div id="fbToday"></div>
@@ -824,7 +825,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.34.0";
+const APP_VERSION = "1.35.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1155,7 +1156,7 @@ function assess(f){
 function renderCall(){
   const el=document.getElementById("callCard");
   const a=assess(form);
-  renderDeloadCard();
+  renderDeloadCard(); renderBackupCard();
   renderPlan(a); renderWeekPlan();
   renderFeedback("fbToday", form.date);
   lastAssess=a; renderFuel(a);
@@ -2444,6 +2445,24 @@ function endDeload(){
   toast("Deload ended. Back to your normal plan"); rerenderView();
 }
 function snoozeDeload(){ saveDeload({...dlState(), snooze:shift(localDate(new Date()),7)}); toast("OK. I'll check again in a week"); rerenderView(); }
+// Weekly backup nudge: a browser can't save a file in the background, so once a week Today asks for one tap.
+// Shows after 7+ days without a backup (or none ever, once you've logged on 3+ days). "Later" hides it 3 days.
+function backupDue(){
+  const today=localDate(new Date()), lb=load(KEYS.backup,null), sn=prefs.bkSnooze;
+  if(sn && sn>today) return null;
+  const active=new Set([...Object.keys(logs), ...Object.keys(lifts).filter(d=>liftEntries(d).length), ...Object.keys(cardio).filter(d=>(cardio[d]||[]).length)]);
+  if(!lb) return active.size>=3 ? {never:true, n:active.size} : null;
+  const ago=dayDiff(lb.slice(0,10), today); if(ago<7) return null;
+  const since=[...active].filter(d=>d>lb.slice(0,10)).length; return since ? {ago, since} : null;
+}
+function renderBackupCard(){
+  const el=document.getElementById("backupCard"); if(!el) return;
+  const due = profile && form.date===localDate(new Date()) ? backupDue() : null;
+  el.innerHTML = due ? `<div class="card"><label class="l">💾 Time to back up</label>
+      <div class="bwnote" style="margin-top:4px">${due.never ? `You've logged ${due.n} days and haven't saved a backup yet.` : `Last backup was ${due.ago} days ago, with ${due.since} day${due.since===1?"":"s"} logged since.`} Your data lives only on this phone, so a backup file is what saves it if you lose or switch phones. Save it to Files, iCloud or Drive.</div>
+      <div class="row2"><button class="btn" style="flex:2" onclick="exportData()">Back up now</button><button class="btn ghost" style="flex:1" onclick="snoozeBackup()">Later</button></div></div>` : "";
+}
+function snoozeBackup(){ prefs.bkSnooze=shift(localDate(new Date()),3); store(KEYS.prefs,prefs); renderBackupCard(); toast("I'll remind you in a few days"); }
 function renderDeloadCard(){
   const el=document.getElementById("deloadCard"); if(!el) return;
   const today=localDate(new Date());
@@ -3921,7 +3940,7 @@ function exportData(){
   const text=JSON.stringify(data);
   const name=`todays-call-backup-${localDate(new Date())}.json`;
   const file = (()=>{ try{ return new File([text], name, {type:"application/json"}); }catch(_){ return null; } })();
-  const done=()=>{ store(KEYS.backup, new Date().toISOString()); renderSettings(); };
+  const done=()=>{ store(KEYS.backup, new Date().toISOString()); renderSettings(); renderBackupCard(); };
   if(file && navigator.canShare && navigator.canShare({files:[file]})){
     navigator.share({files:[file], title:"Today's Call backup"}).then(()=>{ done(); toast("Backup saved"); }).catch(e=>{ if(e && e.name!=="AbortError") downloadBlob(text,name,done); });
   } else downloadBlob(text,name,done);
