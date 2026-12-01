@@ -474,8 +474,10 @@
 
   <div class="card fuel">
     <label class="l">Fuel timing</label>
-    <div class="mini" style="margin-bottom:10px"><label for="ftime" style="text-align:left">Lifting at</label>
-        <input type="time" id="ftime" class="tin"></div>
+    <div class="trio" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-bottom:10px;align-items:end">
+      <div class="mini"><label for="ftime" style="text-align:left">Lifting at</label><input type="time" id="ftime" class="tin"></div>
+      <div class="mini"><label for="feat" style="text-align:left">Done eating by</label><input type="time" id="feat" class="tin"></div>
+    </div>
     <div class="trio" style="grid-template-columns:1fr 1fr">
       <div class="mini"><label for="fdur">Session (min)</label>
         <div class="box"><button onclick="bumpFuel('fdur',-15)">−</button><input id="fdur" type="number" inputmode="numeric" min="20" max="240" step="15"><button onclick="bumpFuel('fdur',15)">+</button></div></div>
@@ -829,7 +831,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.39.0";
+const APP_VERSION = "1.40.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3577,6 +3579,30 @@ function renderMealChips(){
 }
 function addMeal(){ const v=document.getElementById("mealT").value; if(toMin(v)==null){ toast("Pick a time"); return; } prefs.meals=[...new Set([...meals(), v])].sort().slice(0,6); mealAdd=false; store(KEYS.prefs,prefs); renderMealChips(); renderFuel(lastAssess); }
 function removeMeal(t){ prefs.meals=meals().filter(x=>x!==t); store(KEYS.prefs,prefs); renderMealChips(); renderFuel(lastAssess); }
+// "Done eating by": nothing suggested after this time. A next meal that would land late is pulled earlier,
+// or dropped when it'd be right on top of your post-workout meal (that meal becomes dinner).
+const eatBy = () => toMin(prefs.eatBy||"20:00") ?? 20*60;
+function fitToEatBy(items, end){
+  const cut=eatBy(), out=[];
+  items.forEach(i=>{
+    if(i.t==null || i.cls==="lift" || i.mine){ out.push(i); return; }
+    if(i.t<=cut){ out.push(i); return; }
+    if(/^Next meal|Fill the gap/.test(i.h)){
+      const post=out.filter(x=>x.t!=null && x.t>=end).sort((a,b)=>b.t-a.t)[0];
+      if(post && cut-post.t>=150){ out.push({...i, t:cut, sub:`by ${clock(cut)}`, s:[...i.s, `Moved up so you're done eating by ${clock(cut)}.`]}); }
+      else if(post){ post.s=[...post.s, `Make this your dinner, your last real meal before your ${clock(cut)} cutoff.`]; }
+      return;
+    }
+    out.push({...i, s:[...i.s, `That's after your ${clock(cut)} cutoff. It's still worth getting this in after a late session; keep it moderate and protein-first.`]});
+  });
+  const bed=out.findIndex(i=>i.label==="Bed");
+  if(bed>=0){
+    const lateEat=out.some(i=>i.t!=null && i.t>cut-60 && i.cls!=="lift");
+    if(lateEat) out.splice(bed,1);   // you're already eating near your cutoff
+    else out[bed]={...out[bed], label:clock(cut), sub:"last bite, optional", h:"Slow protein to finish the day", s:out[bed].s.map(x=>x.replace(/before (bed|sleep)/g,`by ${clock(cut)}`))};
+  }
+  return out;
+}
 function fuelWithMeals(start, dur, callNow, kg){
   const end=start+dur, ms=meals().map(t=>({t:toMin(t), name:mealName(t)}));
   const big = callNow==="hyper" || dur>=75;
@@ -3587,12 +3613,12 @@ function fuelWithMeals(start, dur, callNow, kg){
   const items=[];
   ms.forEach(m=>{
     const r=m.t-start;
-    if(m===pre && r>=-30) items.push({t:m.t, sub:m.name, cls:"key", h:`${m.name}: keep it light`, s:[`This is within 30 minutes of lifting, so make it a small, easy snack: ${grams(kg,0.3,0.5,"25–40 g")} carbs + ~20 g protein (a banana and a shake, or yogurt). Save the full meal for after.`]});
-    else if(m===pre && r>=-90) items.push({t:m.t, sub:m.name+" · "+Math.round(-r)+" min before", cls:"key", h:`${m.name} = your pre-workout meal`, s:[`About an hour out, so go a little smaller and easy to digest: ${preP} protein + ${grams(kg,0.5,0.7,"40–50 g")} carbs, low fat and fiber.`]});
-    else if(m===pre && r>=-4*60) items.push({t:m.t, sub:m.name+" · "+(Math.round(-r/30)/2)+" h before", cls:"key", h:`${m.name} = your pre-workout meal`, s:[`${preP} protein + ${preC} carbs. Keep fat and fiber moderate so it's digested by the time you lift.`]});
-    else if(during.includes(m)) items.push({t:m.t, sub:m.name, h:`${m.name} lands during your session`, s:[`Eat it right after you finish instead. It becomes your post-workout meal.`]});
-    else if(m===post && m.t-end<=2*60) items.push({t:m.t, sub:m.name+" · "+Math.round(m.t-end)+" min after", cls:"key", h:`${m.name} = your post-workout meal`, s:[`${postP} protein + ${postC} carbs. Put most of today's carbs here and in your pre-workout meal.`]});
-    else items.push({t:m.t, sub:m.name, h:m.name, s:[`${mealP} protein${isCut()?", with carbs on the lighter side since it's away from training":", plus whatever carbs and fats fit your day"}.`]});
+    if(m===pre && r>=-30) items.push({mine:true, t:m.t, sub:m.name, cls:"key", h:`${m.name}: keep it light`, s:[`This is within 30 minutes of lifting, so make it a small, easy snack: ${grams(kg,0.3,0.5,"25–40 g")} carbs + ~20 g protein (a banana and a shake, or yogurt). Save the full meal for after.`]});
+    else if(m===pre && r>=-90) items.push({mine:true, t:m.t, sub:m.name+" · "+Math.round(-r)+" min before", cls:"key", h:`${m.name} = your pre-workout meal`, s:[`About an hour out, so go a little smaller and easy to digest: ${preP} protein + ${grams(kg,0.5,0.7,"40–50 g")} carbs, low fat and fiber.`]});
+    else if(m===pre && r>=-4*60) items.push({mine:true, t:m.t, sub:m.name+" · "+(Math.round(-r/30)/2)+" h before", cls:"key", h:`${m.name} = your pre-workout meal`, s:[`${preP} protein + ${preC} carbs. Keep fat and fiber moderate so it's digested by the time you lift.`]});
+    else if(during.includes(m)) items.push({mine:true, t:m.t, sub:m.name, h:`${m.name} lands during your session`, s:[`Eat it right after you finish instead. It becomes your post-workout meal.`]});
+    else if(m===post && m.t-end<=2*60) items.push({mine:true, t:m.t, sub:m.name+" · "+Math.round(m.t-end)+" min after", cls:"key", h:`${m.name} = your post-workout meal`, s:[`${postP} protein + ${postC} carbs. Put most of today's carbs here and in your pre-workout meal.`]});
+    else items.push({mine:true, t:m.t, sub:m.name, h:m.name, s:[`${mealP} protein${isCut()?", with carbs on the lighter side since it's away from training":", plus whatever carbs and fats fit your day"}.`]});
   });
   // before the lift: nothing within ~4 h → a snack 30-60 min out
   if(pre && start-pre.t>3*60 && start-pre.t<=4*60) items.push({t:start-45, sub:"30–60 min before", h:"Optional top-up", s:[`Your ${pre.name.toLowerCase()} is 3+ hours before you lift. If you're hungry, ~25–30 g fast carbs (a banana or rice cakes). Coffee or pre-workout goes here too.`]});
@@ -3615,7 +3641,7 @@ function fuelWithMeals(start, dur, callNow, kg){
   items.push({t:null, label:"Bed", h:last<19*60?"Slow protein before sleep":"Optional: protein before bed", s:[last<19*60
     ? `Your last meal is at ${clock(last)}, so 30–40 g from Greek yogurt, cottage cheese or casein before bed helps you hit ${dailyProtein(kg)}.`
     : `If you're short of ${dailyProtein(kg)}, 30–40 g from Greek yogurt, cottage cheese or casein before bed is an easy way to close the gap.`]});
-  return items.sort((a,b)=>(a.t??9999)-(b.t??9999));
+  return fitToEatBy(items.sort((a,b)=>(a.t??9999)-(b.t??9999)), end);
 }
 function renderFuel(a){
   const out=document.getElementById("fuelOut");
@@ -3677,10 +3703,11 @@ function renderFuel(a){
   items.push({t:end+30, sub:"within 1–2 h after", cls:"key", h:"Post-workout meal",
     s:[`${postP} protein + ${postC} carbs. This is the best spot in your day for your carbs.`,
        `Examples: lean protein with rice or potatoes. A whey shake plus a bagel works if a real meal is a while off.`]});
-  if(end < 19*60) items.push({t:end+240, sub:"3–4 h later", h:"Next meal",
+  items.push({t:end+240, sub:"3–4 h later", h:"Next meal",
     s:[`Another ${grams(kg,0.4,0.5,"30–40 g")} protein. Keep meals 3–5 hours apart through the rest of the day.`]});
   items.push({t:null, label:"Bed", h:"Slow protein before sleep",
     s:[`30–40 g from Greek yogurt, cottage cheese, or casein. It's an easy way to reach ${daily}.`]});
+  items.splice(0, items.length, ...fitToEatBy(items, end));
   out.innerHTML=`<ul class="tl">${items.map(i=>`<li class="${i.cls||""}">
       <div class="t">${i.t==null?i.label:clock(i.t)}${i.sub?`<small>${i.sub}</small>`:""}</div>
       <div class="w"><b>${i.h}</b>${i.s.map(x=>`<span>${x}</span>`).join("")}</div></li>`).join("")}</ul>
@@ -3692,6 +3719,7 @@ function renderFuel(a){
 }
 function syncFuelInputs(){
   document.getElementById("ftime").value=prefs.liftTime||"";
+  document.getElementById("feat").value=prefs.eatBy||"20:00";
   document.getElementById("fdur").value=prefs.dur||75;
   document.getElementById("fbw").value=(profile && profile.bw) || "";
   renderMealChips();
@@ -3700,6 +3728,7 @@ let prefTimer=null;
 function savePrefs(){ clearTimeout(prefTimer); prefTimer=setTimeout(()=>{ store(KEYS.prefs, prefs); if(profile) store(KEYS.profile, profile); }, 500); }
 function bumpFuel(id,d){ const el=document.getElementById(id); el.value=Math.max(20,Math.min(240,(Number(el.value)||75)+d)); el.dispatchEvent(new Event("input")); }
 document.getElementById("ftime").addEventListener("input",e=>{ prefs.liftTime=e.target.value; renderFuel(lastAssess); savePrefs(); });
+document.getElementById("feat").addEventListener("input",e=>{ if(toMin(e.target.value)!=null){ prefs.eatBy=e.target.value; renderFuel(lastAssess); savePrefs(); } });
 document.getElementById("fdur").addEventListener("input",e=>{ const v=Number(e.target.value); if(v>0){ prefs.dur=v; renderFuel(lastAssess); savePrefs(); } });
 document.getElementById("bwIn").addEventListener("input",e=>{ const v=parseFloat(e.target.value); form.bw = v>0 ? v : null; dirty=true; });
 document.getElementById("fbw").addEventListener("input",e=>{ const v=e.target.value.trim(); if(profile){ profile.bw = v==="" ? "" : Number(v); } renderFuel(lastAssess); savePrefs(); });
@@ -4109,6 +4138,7 @@ document.getElementById("importFile").addEventListener("change", async e=>{
     if(d.prefs && typeof d.prefs==="object"){
       prefs={liftTime:d.prefs.liftTime||prefs.liftTime, dur:Number(d.prefs.dur)||prefs.dur};
       if(typeof d.prefs.autoRest==="boolean") prefs.autoRest=d.prefs.autoRest;
+      if(typeof d.prefs.eatBy==="string" && /^\d\d:\d\d$/.test(d.prefs.eatBy)) prefs.eatBy=d.prefs.eatBy;
       if(Array.isArray(d.prefs.meals)) prefs.meals=d.prefs.meals.filter(x=>typeof x==="string" && /^\d\d:\d\d$/.test(x)).slice(0,6);
       if(Array.isArray(d.prefs.offDays)) prefs.offDays=d.prefs.offDays.filter(x=>okDate(String(x))).slice(-120);
       if(d.prefs.dayOrder && typeof d.prefs.dayOrder==="object"){ const o={}; Object.keys(d.prefs.dayOrder).filter(okDate).forEach(k=>{ const v=d.prefs.dayOrder[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,15); }); prefs.dayOrder=o; }
