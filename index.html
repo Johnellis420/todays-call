@@ -470,6 +470,7 @@
   <div id="deloadCard"></div>
   <div id="planCard"></div>
   <div id="fbToday"></div>
+  <div id="cardioToday"></div>
   <div id="weekCard"></div>
 
   <div class="card fuel">
@@ -831,7 +832,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.40.1";
+const APP_VERSION = "1.41.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1166,7 +1167,7 @@ function renderCall(){
   const el=document.getElementById("callCard");
   const a=assess(form);
   renderDeloadCard(); renderBackupCard();
-  renderPlan(a); renderWeekPlan();
+  renderPlan(a); renderCardioToday(a); renderWeekPlan();
   renderFeedback("fbToday", form.date);
   lastAssess=a; renderFuel(a);
   if(!a){
@@ -2904,6 +2905,22 @@ function cardioWeekHtml(){
       <div class="stat"><div class="k">≈ kcal</div><div class="v">${w.kcal.toLocaleString()}</div></div></div>
     <div class="pbar" style="height:8px;margin:12px 0 6px"><i style="width:${pct}%;background:${pct>=100?"var(--ok)":"var(--accent)"}"></i></div>
     <div class="hint" style="margin-top:0">${pct>=100?"✓ You hit the weekly guideline of 150 moderate minutes (hard minutes count double). Nice.":`${w.eq} of 150 moderate-equivalent minutes toward the weekly guideline (hard minutes count double).`}${p.min && w.min>p.min?` Up ${w.min-p.min} min from the week before 💪`:""}</div></div>`;
+}
+
+// Today's cardio card: what you've logged today, the week toward 150 min, a suggestion that fits today's call.
+function renderCardioToday(a){
+  const el=document.getElementById("cardioToday"); if(!el) return;
+  const d=form.date, isToday=d===localDate(new Date()); if(!profile){ el.innerHTML=""; return; }
+  const list=cardioOn(d), w=cardioWeek(d), pct=Math.min(100, Math.round(w.eq/150*100));
+  const rest = a && (a.call==="rest" || isOffDay(d)), cday = a && a.split && isCardioDay(a.split) && !rest;
+  const tip = list.length ? "" : !isToday ? "" : cday ? "Your Cardio / Abs plan above has today's cardio." : rest
+    ? "Rest day: an easy 20–30 min walk or bike helps you recover without cutting into it. Keep it conversational."
+    : `Optional: 10–20 min easy after lifting${isCut()?". On a cut, easy cardio and steps add up without eating into your recovery.":"."} Keep hard cardio away from leg days when you can.`;
+  el.innerHTML=`<div class="card"><label class="l">🏃 Cardio${isToday?" today":` · ${nice(d)}`}</label>
+    ${list.length ? `<ul class="sess" style="margin-top:4px">${list.map(e=>`<li><span>✓ ${esc(cName(e))}</span><span>${e.min} min · ≈${cKcal(e)} kcal</span></li>`).join("")}</ul>` : (tip?`<div class="bwnote" style="margin-top:4px">${tip}</div>`:"")}
+    <div class="pbar" style="height:8px;margin:12px 0 6px"><i style="width:${pct}%;background:${pct>=100?"var(--ok)":"var(--accent)"}"></i></div>
+    <div class="hint" style="margin-top:0">Last 7 days: <b>${w.min} min</b>${w.n?` over ${w.n} session${w.n===1?"":"s"}`:""}. ${pct>=100?"✓ Weekly guideline hit (150 moderate min; hard minutes count double).":`${w.eq} of 150 toward the weekly guideline (hard minutes count double).`}</div>
+    <button class="btn ghost" style="margin-top:10px" onclick="openCardioLog()">${list.length?"＋ Log more cardio":"＋ Log cardio"}</button></div>`;
 }
 
 /* ================= week plan: plan around days off ================= */
