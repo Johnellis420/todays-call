@@ -123,6 +123,9 @@
   .sg:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .sgu{margin-top:8px;font-weight:600;font-size:13.5px;color:var(--accent)}
   .sg.on .sgu{color:var(--ok)}
+  .swsearch{margin-top:10px}
+  .swsearch input{width:100%;height:48px;border-radius:12px;border:1px solid var(--line,#2a2d31);background:var(--panel2);color:var(--text);padding:0 14px;font:inherit;-webkit-appearance:none;appearance:none;box-sizing:border-box}
+  .swsearch .chips{margin-top:8px}
   .linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
   .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
   .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
@@ -832,7 +835,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.41.0";
+const APP_VERSION = "1.42.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1642,6 +1645,10 @@ const EX = {
   "Band Pushdown":{eq:["bands"],alts:["Tricep Pushdown","Overhead DB Extension","Close-Grip Push-up"]},
   "EZ-Bar Skull Crusher":{eq:["barbell","bench"],alts:["DB Skull Crusher","Overhead DB Extension","Close-Grip Push-up"]},
   "DB Skull Crusher":{eq:["dumbbell","bench"],alts:["EZ-Bar Skull Crusher","Overhead DB Extension"]},
+  "Rope Pushdown":{eq:["cable"],alts:["Tricep Pushdown","Band Pushdown","Overhead Tricep Extension"]},
+  "DB Tricep Kickback":{eq:["dumbbell","bench"],alts:["Cable Tricep Kickback","Overhead DB Extension","Bench Dip"]},
+  "Cable Tricep Kickback":{eq:["cable"],alts:["DB Tricep Kickback","Tricep Pushdown"]},
+  "JM Press":{eq:["barbell","bench"],alts:["Close-Grip Bench Press","EZ-Bar Skull Crusher"]},
   "Overhead Tricep Extension":{eq:["cable"],alts:["Overhead DB Extension","EZ-Bar Skull Crusher","Band Overhead Extension"]},
   "Overhead DB Extension":{eq:["dumbbell"],alts:["Overhead Tricep Extension","EZ-Bar Skull Crusher","Band Overhead Extension"]},
   "Band Overhead Extension":{eq:["bands"],alts:["Overhead DB Extension","Close-Grip Push-up"]},
@@ -1773,6 +1780,21 @@ function resolveName(orig, date, mine){
 }
 let openSwap=-1;
 function toggleSwap(i){ openSwap = openSwap===i ? -1 : i; renderCall(); }
+// Swap search: anything in the library or anything you've ever logged, so you can try the machine you spotted.
+function swapSearch(i, q){
+  const el=document.getElementById("swRes"), it=currentPlan && currentPlan.items[i]; if(!el || !it) return;
+  const norm=x=>String(x).toLowerCase().replace(/dumbbells?/g,"db").replace(/barbell/g,"bb").replace(/kettlebell/g,"kb").replace(/[^a-z0-9 ]/g," ");
+  const words=norm(q).split(/\s+/).filter(Boolean); if(!words.length){ el.innerHTML=""; return; }
+  const pm=primaryMus(it.name)[0];
+  const pool=[...new Set([...Object.keys(EX), ...loggedNames()])].filter(n=>normEx(n)!==normEx(it.name));
+  const hits=pool.filter(n=>{ const h=norm(n+" "+(EX[n]?eqText(n):"")+" "+(MUS_LABEL[primaryMus(n)[0]]||"")); return words.every(w=>h.includes(w)); })
+    .sort((a,b)=>(primaryMus(b).includes(pm)-primaryMus(a).includes(pm)) || (hasEq(b)-hasEq(a)) || a.length-b.length).slice(0,8);
+  const exact=hits.some(n=>n.toLowerCase()===q.trim().toLowerCase());
+  const tidy=q.trim().replace(/\s+/g," ").replace(/\b\w/g,c=>c.toUpperCase()).slice(0,60);
+  el.innerHTML = hits.map(n=>`<button type="button" class="${hasEq(n)?"":"na"}" onclick="pickSwap(${i},'${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}${EX[n]?" · "+esc(eqText(n)):" · you've logged this"}${isStretch(n)?" · ↔ stretch":""}</small></button>`).join("")
+    + (!exact && tidy.length>=3 ? `<button type="button" onclick="pickSwap(${i},'${jsq(tidy)}')">Use “${esc(tidy)}”<small>your own name</small></button>` : "")
+    + (!hits.length && tidy.length<3 ? `<span class="hint">Keep typing…</span>` : "");
+}
 function pickSwap(i, alt){
   const it=currentPlan && currentPlan.items[i]; if(!it) return;
   const orig=it.orig, remember=document.getElementById("swRemember")?.checked;
@@ -3477,6 +3499,7 @@ function renderPlan(a){
           <div class="acts">${howToBtn(it.name)}${alts.length?`<button type="button" class="swapb ${openSwap===i?"on":""}" onclick="event.stopPropagation();toggleSwap(${i})">⇄ Swap</button>`:""}</div></div>
         ${reorderOn?`<div class="mvb" onclick="event.stopPropagation()"><button type="button" aria-label="Move up" ${i===0?"disabled":""} onclick="moveEx(${i},-1)">↑</button><button type="button" aria-label="Move down" ${i===plan.items.length-1?"disabled":""} onclick="moveEx(${i},1)">↓</button></div>`:`<div class="go">›</div>`}
         ${openSwap===i && !reorderOn?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${alts.map(a=>`<button type="button" class="${hasEq(a)?"":"na"} ${mineSet.has(a)?"mine":""}" onclick="pickSwap(${i},'${jsq(a)}')">${a===it.orig?"↺ Back to ":""}${esc(a)}<small>${mineSet.has(a)?"from your "+esc(plan.split)+" days":esc(eqText(a))}${isStretch(a)?" · ↔ stretch":""}${hasEq(a)?"":" · not in your equipment"}</small></button>`).join("")}</div>
+          <div class="swsearch"><input type="search" id="swSearch" placeholder="🔎 Search any exercise (e.g. hack squat, cable)" autocomplete="off" autocapitalize="off" enterkeyhint="search" oninput="swapSearch(${i},this.value)"><div id="swRes" class="chips"></div></div>
           <label><input type="checkbox" id="swRemember"> Always use my pick instead of ${esc(it.orig)}</label>
           <div class="altline">Not sure how to do one? ${alts.slice(0,4).map(a=>`<a href="${howTo(a)}" target="_blank" rel="noopener">${esc(a)}</a>`).join(" · ")}</div></div>`:""}
       </div>`; }).join("")}
