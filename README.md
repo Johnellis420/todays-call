@@ -28,11 +28,25 @@ A single static page with no build step and no server:
 
 Hosted on GitHub Pages.
 
+## Install on iPhone: do it before setup
+
+On iPhone, the Home Screen app keeps its own storage, separate from Safari, and Safari can erase a site's data after about a week without a visit. The app asks iPhone users to add it to the Home Screen before setup, and warns anyone with a log in a Safari tab to save a backup, install, and restore.
+
+## Tests
+
+Browser tests live in `tests/` (Playwright + pytest, phone-sized headless Chromium). They cover setup, check-in, logging, reload, backup and restore, the kg switch, offline reload, layout on 375/390/430 px screens, split suggestions and the install prompts.
+
+```
+pip install pytest playwright && python3 -m playwright install chromium
+python3 -m pytest tests -q
+```
+
 ## Releasing a change
 
 1. Edit the files.
-2. Bump `APP_VERSION` in `index.html` and `VERSION` in `sw.js`.
-3. Push to `main`. Phones that have the app open get an "Update" banner.
+2. Bump `APP_VERSION` in `index.html` and `VERSION` in `sw.js` (a test fails if they differ).
+3. Run the tests. All must pass, including the offline one.
+4. Push to `main`. Phones that have the app open get an "Update" banner.
 
 ## Disclaimer
 

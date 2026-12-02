@@ -158,6 +158,9 @@
   .seg2 button{flex:1;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:600 15px Inter;cursor:pointer}
   .seg2 button.on{background:var(--accent);border-color:var(--accent);color:#1a1205}
   .hero p{font-size:14.5px;line-height:1.55;color:#d6d9dd;margin:10px 0 0}
+  .card.warn{border-color:#f2a54166;background:linear-gradient(180deg,#f2a54112,transparent 70%),var(--panel)}
+  .igsteps{margin:8px 0 0;padding-left:20px}
+  .igsteps li{margin:4px 0}
   .disclaimer{background:#15171a}
   .disclaimer b{font-size:14px}
   .disclaimer p{font-size:13px;line-height:1.5;color:var(--muted);margin:6px 0 0}
@@ -336,7 +339,7 @@
   .sugl{font-size:13px;color:var(--hyper);margin:8px 0 6px;line-height:1.4}
   .seg2 button.sug{box-shadow:inset 0 0 0 2px var(--hyper)}
   .dl{background:linear-gradient(180deg,#1b2230,var(--panel) 75%);border-color:#33507a}
-  .dl .row2{display:flex;gap:8px;margin-top:10px}.dl .row2 .btn{margin:0;height:46px;font-size:15px}
+  .row2{display:flex;gap:8px;margin-top:10px}.row2 .btn{margin:0;height:46px;font-size:15px}
   .rclock.sm{font-size:40px;margin-top:8px}
   .rclock .rb{display:flex;gap:14px;justify-content:center}
   .rclock .rb button{display:inline-block;margin:2px 0 0}
@@ -469,6 +472,7 @@
 <!-- TODAY -->
 <section id="viewToday">
   <div id="callCard" class="call empty"></div>
+  <div id="installGuard"></div>
   <div id="backupCard"></div>
   <div id="deloadCard"></div>
   <div id="planCard"></div>
@@ -671,6 +675,7 @@
       <p>Each morning you log sleep, soreness and energy. Today's Call tells you whether to <b>rest</b>, go <b>hypertrophy</b>, or go <b>heavy</b>, then builds the workout with suggested weights.</p>
       <p class="muted" style="font-size:13px">Free. No account. Everything stays on this phone. Setup takes about a minute.</p>
     </div>
+    <div id="suInstall"></div>
     <button type="button" class="linkbtn" style="display:block;margin:0 auto 6px" onclick="document.getElementById('importFile').click()">Moving phones? Restore a backup</button>
   </div>
   <div class="slide" data-s="1"><div class="card">
@@ -681,12 +686,15 @@
     <div class="wzq">What's your goal right now?</div>
     <div class="seg2" id="suGoal"></div>
     <div class="hint">This sets how strict rest calls are, your protein target, and how body weight is judged. You can change it anytime.</div>
+    <div class="wzq" style="margin-top:18px;font-size:18px">Anything you want to bring up most?</div>
+    <div class="seg2" id="suFocus"></div>
+    <div class="hint">This picks which splits we suggest. Every split still trains your whole body.</div>
   </div></div>
   <div class="slide" data-s="3"><div class="card">
     <div class="wzq">About you</div>
     <div class="seg2" id="suSex"></div>
     <div id="suCycle"></div>
-    <div class="hint">Used to suggest splits that fit common goals, and to offer optional cycle tracking.</div>
+    <div class="hint">Optional. Only used to offer cycle tracking.</div>
   </div></div>
   <div class="slide" data-s="4"><div class="card">
     <div class="wzq">How often can you get to the gym?</div>
@@ -736,6 +744,9 @@
     <label class="l">Current goal</label>
     <div class="seg2" id="stGoal"></div>
     <div class="hint" id="stGoalHint"></div>
+    <label class="l" style="margin-top:14px">Bring up most</label>
+    <div class="seg2" id="stFocus"></div>
+    <div class="hint">Changes the split suggestions below. Your current split stays until you pick another.</div>
   </div>
   <div class="card">
     <label class="l">About you</label>
@@ -835,7 +846,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.43.0";
+const APP_VERSION = "1.44.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -879,7 +890,7 @@ const PRESETS = [
   {name:"Glute priority (4 days)", days:["Glutes","Upper","Hamstrings / Glutes","Upper"]},
   {name:"Glute priority (5 days)", days:["Glutes","Upper","Lower","Upper","Hamstrings / Glutes"]}
 ];
-// Suggested splits, picked by goal and "About you". The rotation repeats, so "days a week" is how often you train.
+// Suggested splits, picked by goal and focus. The rotation repeats, so "days a week" is how often you train.
 const SPLITS = {
   ppl2:  {name:"Push / Pull / Legs ×2", days:["Push","Pull","Legs","Push","Pull","Legs"], meta:"6 days a week · each muscle 2×",
           blurb:"The classic high-volume split. Every muscle gets hit twice a week with plenty of sets, which research favors over once a week for growth.",
@@ -905,20 +916,30 @@ const SPLITS = {
   glute5:{name:"Glute priority+", days:["Glutes","Upper","Lower","Upper","Hamstrings / Glutes"], meta:"5 days a week · glutes 3×",
           blurb:"Glutes three times a week (thrusts, squats and lunges, then hinges) for the fastest glute growth, with two upper days.",
           note:{bulk:"The most glute growth, if you can train 5 days and eat enough.", cut:"A lot of leg volume on a deficit. Watch your readiness.", maintain:"For when glutes are the top priority."}},
+  upf4:  {name:"Upper priority", days:["Upper","Lower","Push","Pull"], meta:"4 days a week · upper 2×, legs 1×",
+          blurb:"Upper body twice a week from different angles (a mixed upper day, then push and pull days), with one lower day to keep your legs strong.",
+          note:{cut:"Keeps your upper body growing on a cut, with only one hard leg day to recover from.", bulk:"Steady upper-body growth while your legs hold their own.", maintain:"The best balance when your upper body comes first."}},
+  upf5:  {name:"Upper priority+", days:["Push","Pull","Lower","Upper","Shoulders / Arms"], meta:"5 days a week · upper 2–3×, legs 1×",
+          blurb:"Push, pull and upper days, plus a day just for shoulders and arms. The most upper-body volume, with one lower day.",
+          note:{bulk:"The most upper-body growth, if you can train 5 days and eat enough.", cut:"A lot of upper volume on a deficit. Watch your readiness.", maintain:"For when your upper body is the top priority."}},
   gufb:  {name:"Glutes / Upper / Full body", days:["Glutes","Upper","Full Body"], meta:"3 days a week · glutes 2×",
           blurb:"Three sessions a week that still hit glutes twice: a glute day, an upper day, and a full-body day with hinges and lunges.",
           note:{cut:"Busy-week friendly and easy to recover from on a cut.", bulk:"A good start, then move to Glute priority when you want more.", maintain:"Maintain your shape in 3 days."}}
 };
+// Picked by goal and what the person wants to bring up most (profile.focus), not by sex.
+const FOCUS = {balanced:"Balanced", lower:"Glutes & legs", upper:"Upper body"};
+const focusOf = o => FOCUS[o && o.focus] ? o.focus : "balanced";
 const SPLIT_PICKS = {
-  male:   {bulk:["ppl2","pplul","ul","bro"], cut:["ul","pplul","fb3"], maintain:["ul","ppl","fb3"]},
-  female: {bulk:["glute5","glute4","ul"], cut:["glute4","gufb","ul"], maintain:["glute4","gufb","ul"]},
-  na:     {bulk:["pplul","ul","glute4"], cut:["ul","fb3","glute4"], maintain:["ul","fb3","ppl"]}
+  balanced: {bulk:["ppl2","pplul","ul"], cut:["ul","pplul","fb3"], maintain:["ul","ppl","fb3"]},
+  lower:    {bulk:["glute5","glute4","ul"], cut:["glute4","gufb","ul"], maintain:["glute4","gufb","ul"]},
+  upper:    {bulk:["upf5","upf4","ppl2"], cut:["upf4","ul","pplul"], maintain:["upf4","ul","ppl"]}
 };
-const SPLIT_DAYS={ppl2:[6,7], pplul:[5,6], bro:[5,6], ul:[3,5], fb3:[2,4], ppl:[3,7], glute4:[4,5], glute5:[5,6], gufb:[3,4]};
-function splitPicks(sexIn, g, days){
-  const sex = sexIn==="male"||sexIn==="female" ? sexIn : "na"; g=g||"maintain"; days=days||4;
-  const base=(SPLIT_PICKS[sex][g]||[]);
-  const pool={male:["ppl2","pplul","ul","ppl","bro","fb3"], female:["glute5","glute4","gufb","ul","fb3"], na:["pplul","ul","ppl","fb3","glute4","gufb","ppl2"]}[sex];
+const SPLIT_POOL = {balanced:["ppl2","pplul","ul","ppl","fb3","bro"], lower:["glute5","glute4","gufb","ul","fb3"], upper:["upf5","upf4","ppl2","pplul","ul","ppl","fb3"]};
+const SPLIT_DAYS={ppl2:[6,7], pplul:[5,6], bro:[5,6], ul:[3,5], fb3:[2,4], ppl:[3,7], glute4:[4,5], glute5:[5,6], gufb:[3,4], upf4:[4,5], upf5:[5,6]};
+function splitPicks(focusIn, g, days){
+  const f = FOCUS[focusIn] ? focusIn : "balanced"; g=g||"maintain"; days=days||4;
+  const base=(SPLIT_PICKS[f][g]||[]);
+  const pool=SPLIT_POOL[f];
   const fits=id=>{ const [lo,hi]=SPLIT_DAYS[id]; return days>=lo && days<=hi; };
   const out=[...base.filter(fits), ...pool.filter(id=>fits(id) && !base.includes(id))];
   if(out.length<2) ["fb3","ul"].forEach(id=>{ if(!out.includes(id)) out.push(id); });
@@ -927,12 +948,11 @@ function splitPicks(sexIn, g, days){
 function renderSplitSuggest(prefix){
   const el=document.getElementById(prefix+"Suggest"); if(!el) return;
   const src = prefix==="su" ? draft : (profile||{});
-  const sex = src.sex==="male"||src.sex==="female" ? src.sex : "na", g = (prefix==="su"?draft.goal:profile.goal) || "maintain";
+  const f = focusOf(src), g = (prefix==="su"?draft.goal:profile.goal) || "maintain";
   const cur = draft.split.map(d=>d.type).join("|");
   const nd = (prefix==="su" ? draft.days : profile.days) || null;
-  const ids = nd ? splitPicks(sex, g, nd) : (SPLIT_PICKS[sex][g] || SPLIT_PICKS.na.maintain);
-  const who = {male:"men", female:"women", na:"you"}[sex];
-  el.innerHTML=`<div class="sgx"><div class="sgh">Suggested for ${esc(GOALS[g].label.toLowerCase())}${sex==="na"?"":" · "+who}${nd?" · "+nd+" days a week":""}</div>
+  const ids = nd ? splitPicks(f, g, nd) : (SPLIT_PICKS[f][g] || SPLIT_PICKS.balanced.maintain);
+  el.innerHTML=`<div class="sgx"><div class="sgh">Suggested for ${esc(GOALS[g].label.toLowerCase())}${f==="balanced"?"":" · "+esc(FOCUS[f].toLowerCase())+" first"}${nd?" · "+nd+" days a week":""}</div>
     ${ids.map((id,i)=>{ const S=SPLITS[id], on=S.days.join("|")===cur;
       return `<div class="sg ${on?"on":""}" role="button" tabindex="0" aria-pressed="${on}" aria-label="Use ${esc(S.name)}" onclick="useSplit('${prefix}','${id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();useSplit('${prefix}','${id}')}"><div class="sgt"><b>${esc(S.name)}</b>${i===0?'<span class="top">Top pick</span>':""}</div>
         <div class="sgm">${esc(S.meta)} · ${S.days.length===1?esc(S.days[0])+" each time":S.days.map(esc).join(" → ")}</div>
@@ -1173,7 +1193,7 @@ function assess(f){
 function renderCall(){
   const el=document.getElementById("callCard");
   const a=assess(form);
-  renderDeloadCard(); renderBackupCard();
+  renderDeloadCard(); renderBackupCard(); renderInstallGuard();
   renderPlan(a); renderCardioToday(a); renderWeekPlan();
   renderFeedback("fbToday", form.date);
   lastAssess=a; renderFuel(a);
@@ -3988,7 +4008,7 @@ function renderSleepSettings(){
 let suStep=0, suRedo=null; const SU_LAST=8;
 function redoSetup(){
   suRedo={bw: profile.bw||""}; suStep=1;
-  draft={units:profile.units, goal:profile.goal, sex:profile.sex, cycle:JSON.parse(JSON.stringify(profile.cycle||defaultCycle())), split:profile.split.map(d=>({...d})),
+  draft={units:profile.units, goal:profile.goal, focus:focusOf(profile), sex:profile.sex, cycle:JSON.parse(JSON.stringify(profile.cycle||defaultCycle())), split:profile.split.map(d=>({...d})),
          equip:{...(profile.equip||{})}, sleepNeed:profile.sleepNeed||DEFAULT_NEED, days:profile.days||4, sessMin:profile.sessMin||60, warmIn:profile.warmIn!==false, splitTouched:true};
   document.getElementById("suBw").value=profile.bw||"";
   showView("setup"); window.scrollTo(0,0);
@@ -3999,7 +4019,7 @@ function finishRedo(){
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
   const typed=document.getElementById("suBw").value, d=draft, orig=suRedo;
   if(d.units!==profile.units) changeUnits(d.units);            // converts your logged lifts and weigh-ins
-  Object.assign(profile, {goal:d.goal, split, sex:d.sex||"na", cycle:cleanCycle(d.cycle), equip:cleanEquip(d.equip), sleepNeed:d.sleepNeed||DEFAULT_NEED, days:d.days||4, sessMin:d.sessMin||60, warmIn:d.warmIn!==false});
+  Object.assign(profile, {goal:d.goal, focus:focusOf(d), split, sex:d.sex||"na", cycle:cleanCycle(d.cycle), equip:cleanEquip(d.equip), sleepNeed:d.sleepNeed||DEFAULT_NEED, days:d.days||4, sessMin:d.sessMin||60, warmIn:d.warmIn!==false});
   if(profile.sex==="male") profile.cycle.on=false;
   if(d.weekdays) profile.weekdays=d.weekdays; else if(d.weekdays===null) delete profile.weekdays;
   const bw=Number(typed); if(bw>0 && String(typed)!==String(orig.bw)) profile.bw=bw;
@@ -4013,7 +4033,7 @@ function suGo(d){
   if(d>0 && suStep===SU_LAST){ if(suRedo) finishRedo(); else finishSetup(); return; }
   if(d<0 && suRedo && suStep<=1){ cancelRedo(); return; }
   suStep=Math.max(0, Math.min(SU_LAST, suStep+d));
-  if(suStep===6 && !draft.splitTouched){ const top=splitPicks(draft.sex, draft.goal, draft.days)[0]; if(top) useSplit("su", top, true); }
+  if(suStep===6 && !draft.splitTouched){ const top=splitPicks(focusOf(draft), draft.goal, draft.days)[0]; if(top) useSplit("su", top, true); }
   renderSetup(); window.scrollTo(0,0);
 }
 function suJump(n){ suStep=Math.min(SU_LAST, n); renderSetup(); }
@@ -4030,16 +4050,18 @@ function renderSetup(){
   document.getElementById("suNeed").textContent=(draft.sleepNeed||DEFAULT_NEED).toFixed(1);
   segButtons(document.getElementById("suUnits"), [["lb","Pounds (lb)"],["kg","Kilograms (kg)"]], draft.units, v=>{ draft.units=v; renderSetup(); });
   segButtons(document.getElementById("suGoal"), Object.entries(GOALS).map(([k,g])=>[k,g.label]), draft.goal, v=>{ draft.goal=v; renderSetup(); });
+  segButtons(document.getElementById("suFocus"), Object.entries(FOCUS), focusOf(draft), v=>{ draft.focus=v; renderSetup(); });
   renderSplitEditor("su");
   renderAboutYou("su", draft, ()=>renderSetup());
   renderEquip("su", draft, ()=>renderSetup());
+  renderSetupInstall();
   document.getElementById("suBw").placeholder = `e.g. ${draft.units==="kg"?"85":"185"} (${draft.units})`;
 }
 function finishSetup(){
   const split=cleanSplit(draft.split);
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
   const bw=Number(document.getElementById("suBw").value);
-  profile={units:draft.units, goal:draft.goal, split, bw: bw>0?bw:"", sex:draft.sex||"na", cycle:cleanCycle(draft.cycle), equip:cleanEquip(draft.equip), swaps:{}, sleepNeed:draft.sleepNeed||DEFAULT_NEED, learn:true, acceptedAt:new Date().toISOString(), v:1, days:draft.days||4, sessMin:draft.sessMin||60, warmIn:draft.warmIn!==false};
+  profile={units:draft.units, goal:draft.goal, split, bw: bw>0?bw:"", sex:draft.sex||"na", cycle:cleanCycle(draft.cycle), equip:cleanEquip(draft.equip), swaps:{}, focus:focusOf(draft), sleepNeed:draft.sleepNeed||DEFAULT_NEED, learn:true, acceptedAt:new Date().toISOString(), v:1, days:draft.days||4, sessMin:draft.sessMin||60, warmIn:draft.warmIn!==false};
   if(draft.weekdays) profile.weekdays=draft.weekdays;
   prefs={...prefs, dur:profile.sessMin}; store(KEYS.prefs,prefs);
   if(profile.sex==="male") profile.cycle.on=false;
@@ -4057,6 +4079,7 @@ function renderSettings(){
   if(!draft) draft={units:profile.units, goal:profile.goal, split:profile.split.map(d=>({...d}))};
   segButtons(document.getElementById("stUnits"), [["lb","Pounds (lb)"],["kg","Kilograms (kg)"]], profile.units, v=>changeUnits(v));
   segButtons(document.getElementById("stGoal"), Object.entries(GOALS).map(([k,g])=>[k,g.label]), profile.goal, v=>{ profile.goal=v; store(KEYS.profile,profile); renderSettings(); toast("Goal updated"); });
+  segButtons(document.getElementById("stFocus"), Object.entries(FOCUS), focusOf(profile), v=>{ profile.focus=v; store(KEYS.profile,profile); renderSettings(); toast("Split suggestions updated"); });
   const G=goal();
   document.getElementById("stGoalHint").textContent = `Rest is called below ${G.rest} readiness and heavy days at ${G.heavy}+.`+(isCut()?" A cut raises both, because recovery is slower in a calorie deficit.":"");
   renderSplitEditor("st");
@@ -4169,7 +4192,7 @@ document.getElementById("importFile").addEventListener("change", async e=>{
     const okDate=k=>/^\d{4}-\d{2}-\d{2}$/.test(k);
     const L={}; Object.keys(d.logs||{}).filter(okDate).forEach(k=>{ if(d.logs[k] && typeof d.logs[k]==="object"){ L[k]={...d.logs[k]}; if(!(typeof L[k].bw==="number" && L[k].bw>0 && L[k].bw<1000)) delete L[k].bw; } });
     const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length) X[k]={split:(v&&v.split)||null, entries:es}; });
-    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
+    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
           if(Array.isArray(f.which)) { const w=f.which.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); if(w.length) o.which=w; }
           if(typeof f.drop==="string") o.drop=f.drop.slice(0,60); if(typeof f.note==="string" && f.note.trim()) o.note=f.note.slice(0,300); if(f.fromNote) o.fromNote=true;
@@ -4208,18 +4231,57 @@ function doReset(){
 
 /* install */
 let deferredInstall=null;
-window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); deferredInstall=e; if(view==="settings") renderInstall(); });
+window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); deferredInstall=e; if(view==="settings") renderInstall(); renderInstallGuard(); renderSetupInstall(); });
+window.addEventListener("appinstalled", ()=>{ deferredInstall=null; renderInstallGuard(); renderSetupInstall(); });
 const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone===true;
+// iPhone/iPad (iPadOS reports itself as a Mac with touch)
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>1);
+const installSteps = () => isIOS()
+  ? `Tap <b>Share</b> (the square with an arrow) at the bottom of Safari, then <b>Add to Home Screen</b>, then open Today's Call from your Home Screen.`
+  : `Tap the <b>⋮</b> menu in Chrome, then <b>Install app</b> or <b>Add to Home screen</b>.`;
+function promptInstall(){
+  if(!deferredInstall) return;
+  deferredInstall.prompt();
+  Promise.resolve(deferredInstall.userChoice).catch(()=>{}).then(()=>{ deferredInstall=null; renderInstall(); renderInstallGuard(); renderSetupInstall(); });
+}
+// Setup welcome: on iPhone, the Home Screen app keeps its own storage, separate from Safari,
+// so anything set up in a Safari tab doesn't carry over. Ask people to install first.
+function renderSetupInstall(){
+  const el=document.getElementById("suInstall"); if(!el) return;
+  if(isStandalone() || suRedo){ el.innerHTML=""; return; }
+  if(isIOS()) el.innerHTML=`<div class="card warn" id="iosFirst"><label class="l">📲 Add it to your Home Screen first</label>
+      <div class="bwnote" style="margin-top:4px">On iPhone, the Home Screen app keeps its own data, separate from Safari. Anything you set up in this tab won't carry over, and Safari can erase a site's data after about a week without a visit.</div>
+      <div class="bwnote" style="margin-top:8px">${installSteps()} Then do setup there.</div>
+      <div class="hint" style="margin-top:8px">Just looking around? Tap Get started to try it here.</div></div>`;
+  else if(deferredInstall) el.innerHTML=`<div class="card"><label class="l">📲 Install the app</label>
+      <div class="bwnote" style="margin-top:4px">It opens full screen, works offline, and keeps your data safer than a browser tab. Your setup carries over.</div>
+      <button class="btn" style="height:46px;font-size:15px;margin-top:10px" onclick="promptInstall()">Install Today's Call</button></div>`;
+  else el.innerHTML="";
+}
+// Today: someone with real data still using a browser tab.
+function renderInstallGuard(){
+  const el=document.getElementById("installGuard"); if(!el) return;
+  const today=localDate(new Date()), n=Object.keys(logs).length+Object.keys(lifts).length;
+  if(!profile || isStandalone() || !n || form.date!==today || (prefs.instSnooze && prefs.instSnooze>today)){ el.innerHTML=""; return; }
+  const later=`<button class="btn ghost" style="flex:1" onclick="snoozeInstall()">Later</button>`;
+  if(isIOS()) el.innerHTML=`<div class="card warn"><label class="l">⚠️ Your log isn't safe in Safari</label>
+      <div class="bwnote" style="margin-top:4px">Safari can erase a site's data after about a week without a visit. The Home Screen app doesn't, but it starts empty, so move your data over:</div>
+      <ol class="bwnote igsteps"><li><b>Save a backup</b> (button below) to Files or iCloud.</li><li>${installSteps().replace(", then open Today's Call from your Home Screen.",".")}</li><li>Open the app from your Home Screen and tap <b>Restore a backup</b>.</li></ol>
+      <div class="row2"><button class="btn" style="flex:2" onclick="exportData()">Save a backup</button>${later}</div></div>`;
+  else el.innerHTML=`<div class="card warn"><label class="l">📲 Install the app to protect your log</label>
+      <div class="bwnote" style="margin-top:4px">Browsers can clear a site's data. The installed app keeps it, works offline, and your log comes with it.${deferredInstall?"":" "+installSteps()}</div>
+      <div class="row2">${deferredInstall?`<button class="btn" style="flex:2" onclick="promptInstall()">Install</button>`:""}${later}</div></div>`;
+}
+function snoozeInstall(){ prefs.instSnooze=shift(localDate(new Date()),3); store(KEYS.prefs,prefs); renderInstallGuard(); toast("I'll remind you in a few days"); }
 function renderInstall(){
   const card=document.getElementById("installCard"), body=document.getElementById("installBody");
   if(isStandalone()){ card.classList.add("hide"); return; }
   card.classList.remove("hide");
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   if(deferredInstall){
-    body.innerHTML=`<button class="btn" style="height:46px;font-size:15px" id="installBtn">Install Today's Call</button>`;
-    document.getElementById("installBtn").onclick=async()=>{ deferredInstall.prompt(); try{ await deferredInstall.userChoice; }catch(_){} deferredInstall=null; renderInstall(); };
+    body.innerHTML=`<button class="btn" style="height:46px;font-size:15px" id="installBtn" onclick="promptInstall()">Install Today's Call</button>`;
   } else if(ios){
-    body.innerHTML=`In Safari, tap the <b>Share</b> button (square with an arrow), then <b>Add to Home Screen</b>. It opens full screen like an app and works offline.`;
+    body.innerHTML=`In Safari, tap the <b>Share</b> button (square with an arrow), then <b>Add to Home Screen</b>. It opens full screen like an app and works offline.<br><br><b>Already have a log here?</b> The Home Screen app starts empty on iPhone, so save a backup first, then tap <b>Restore</b> in the app.`;
   } else {
     body.innerHTML=`In Chrome, tap the <b>⋮</b> menu, then <b>Add to Home screen</b> or <b>Install app</b>. It opens full screen like an app and works offline.`;
   }
