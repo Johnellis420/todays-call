@@ -835,7 +835,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.42.0";
+const APP_VERSION = "1.43.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -865,6 +865,8 @@ const DAYTYPES = {
   "Arms":           {comp:["Close-Grip Bench Press","Barbell Curl","EZ-Bar Skull Crusher","DB Hammer Curl"], hyper:["Barbell Curl","Tricep Pushdown","Incline DB Curl","Overhead Tricep Extension","DB Hammer Curl"]},
   "Glutes":         {comp:["Barbell Hip Thrust","DB Bulgarian Split Squat","Barbell Romanian Deadlift","Glute Bridge"], hyper:["Barbell Hip Thrust","DB Bulgarian Split Squat","Cable Pull-Through","DB Reverse Lunge","Glute Bridge"]},
   "Cardio / Abs":   {comp:["Hanging Leg Raise","Cable Crunch","Ab Wheel Rollout"], hyper:["Cable Crunch","Hanging Leg Raise","Ab Wheel Rollout","Plank"], cardio:true},
+  "Cardio":         {comp:[], hyper:[], cardio:true, only:true},
+  "Abs":            {light:true, comp:["Hanging Leg Raise","Cable Crunch","Ab Wheel Rollout","Plank"], hyper:["Cable Crunch","Hanging Leg Raise","Ab Wheel Rollout","Decline Crunch","Plank"]},
   "Shoulders / Arms": {comp:["Barbell Overhead Press","Close-Grip Bench Press","Barbell Curl","DB Lateral Raise"], hyper:["Seated DB Press","DB Lateral Raise","Barbell Curl","Overhead Tricep Extension","DB Hammer Curl"]}
 };
 const PRESETS = [
@@ -1080,6 +1082,8 @@ function trainedOn(d){
   return null;
 }
 const isCardioDay = sp => !!(DAYTYPES[typeOf(sp)] && DAYTYPES[typeOf(sp)].cardio);
+const isCardioOnly = sp => !!(DAYTYPES[typeOf(sp)] && DAYTYPES[typeOf(sp)].only) && !liftEntries(form.date).length;
+const isLightDay = sp => isCardioDay(sp) || !!(DAYTYPES[typeOf(sp)] && DAYTYPES[typeOf(sp)].light);   // abs and cardio days skip heavy top sets
 function trainStreak(date){
   let n=0, d=shift(date,-1), t;
   while((t=trainedOn(d)) && t!=="Rest"){ n++; d=shift(d,-1); }
@@ -3464,22 +3468,22 @@ function renderPlan(a){
     if(!showAnyway){ el.innerHTML=`<div class="card plan"><div class="row"><span class="muted" style="font-size:14px">No workout planned today.</span><button class="linkbtn" onclick="showAnyway=true;renderCall()">Train anyway →</button></div></div>`; currentPlan=null; return; }
     call="hyper";
   }
-  const plan=buildPlan(form.date, a.split, isCardioDay(a.split) ? "hyper" : call);   // abs don't get a heavy top set; the cardio block carries the heavy/easy call
+  const plan=buildPlan(form.date, a.split, isLightDay(a.split) ? "hyper" : call);   // abs don't get a heavy top set; the cardio block carries the heavy/easy call
   const done=new Set(liftEntries(form.date).map(e=>e.name.toLowerCase()));
   const doneAs={}; liftEntries(form.date).forEach(e=>{ if(e.forPlan) doneAs[e.forPlan.toLowerCase()]=e.name; });
-  const src = plan.mine ? (plan.trimmed ? `Heavy day: your main lifts from last ${esc(a.split)} day (${nice(plan.last)}), trimmed down. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `What you did last ${esc(a.split)} day (${nice(plan.last)}). Anything you add or drop carries into next time.`)
+  const src = isCardioOnly(a.split) ? "" : plan.mine ? (plan.trimmed ? `Heavy day: your main lifts from last ${esc(a.split)} day (${nice(plan.last)}), trimmed down. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `What you did last ${esc(a.split)} day (${nice(plan.last)}). Anything you add or drop carries into next time.`)
     : plan.routine ? (plan.trimmed ? `Heavy day from your routine: main lifts first. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `From your routine. Once you log this day, the plan follows what you actually did.`)
-    : `Starter template. Once you log a ${esc(a.split)} session, the plan becomes what you actually did.`;
+    : `Starter template. Once you log ${/^[aeiou]/i.test(a.split)?"an":"a"} ${esc(a.split)} session, the plan becomes what you actually did.`;
   const anyMissing=plan.items.some(i=>!i.st);
   // Stretch check (hypertrophy days): a main muscle with 2+ exercises today but none in a stretched position
   const noStretch = call==="comp" ? [] : ["chest","back","biceps","triceps","hams","quads"].filter(m=>{ const ex=plan.items.filter(it=>primaryMus(it.name).includes(m)); return ex.length>=2 && !ex.some(it=>isStretch(it.name)); });
   const stretchSug = m => ({chest:"Cable Fly or Incline DB Fly", back:"DB Pullover or Straight-Arm Pulldown", biceps:"Incline DB Curl or Bayesian Cable Curl", triceps:"Overhead Tricep Extension", hams:"Seated Leg Curl or a Romanian Deadlift", quads:"DB Bulgarian Split Squat"})[m];
   el.innerHTML=`<div class="card plan">
-    <label class="l">${a.call==="rest"?"Light session":isCardioDay(a.split)?(call==="comp"?"Hard cardio day":"Steady cardio day"):call==="comp"?"Heavy session":"Hypertrophy session"} · ${esc(a.split)}</label>
+    <label class="l">${a.call==="rest"?"Light session":isCardioDay(a.split)?(call==="comp"?"Hard cardio day":"Steady cardio day"):isLightDay(a.split)?"Abs day":call==="comp"?"Heavy session":"Hypertrophy session"} · ${esc(a.split)}</label>
     ${timeLine(form.date)}
     <div class="src">${src}</div>${plan.fit?`<div class="src" style="margin-top:-4px">⏱ About ${plan.fit.est} min of lifting${plan.fit.capped||plan.fit.dropped.length?`, sized for your ${profile.sessMin}-min session`:""}${plan.fit.capped?`: fewer sets on ${plan.fit.capped} exercise${plan.fit.capped===1?"":"s"}`:""}${plan.fit.dropped.length?`${plan.fit.capped?",":":"} ${esc(plan.fit.dropped.join(", "))} moved to ⇄ Swap`:""}.${profile.warmIn===false?" Warm up first.":""}</div>`:""}${plan.deload?`<div class="src" style="color:var(--rest);margin-top:-4px">🔋 Deload week, day ${plan.deload.day}: about 60% of your usual sets, same weights.</div>`:""}${plan.fbNote?`<div class="src" style="color:var(--hyper);margin-top:-4px">${esc(plan.fbNote)}</div>`:""}${plan.fb && plan.fb.note?`<div class="src" style="margin-top:-4px">📝 Your note from last time: “${esc(plan.fb.note)}”</div>`:""}
     ${noStretch.length?`<div class="src" style="color:var(--hyper);margin-top:-2px">↔ No stretch-position move for ${noStretch.map(m=>MUS_LABEL[m].toLowerCase()).join(" or ")} today. Studies suggest loading a muscle while it's stretched adds growth, so consider swapping one exercise for ${noStretch.map(stretchSug).join("; or ")}. ⇄ Swap lists stretch options first.</div>`:""}
-    ${isCardioDay(a.split) ? cardioBlock(call) : ""}
+    ${isCardioDay(a.split) ? cardioBlock(call, isCardioOnly(a.split)) : ""}
     ${plan.items.length>1?`<div class="ordbar"><button type="button" class="ordb freak" onclick="askFreaky()">🎲 Get freaky</button><button type="button" class="ordb ${reorderOn?"on":""}" onclick="toggleReorder()">${reorderOn?"✓ Done":"↕ Reorder"}</button>${plan.ordered?`<button type="button" class="ordb" onclick="resetOrder()">↺ Reset order</button>`:""}</div>`:""}
     ${(()=>{ if(!plan.ordered) return ""; const main = call==="comp" ? plan.items.findIndex(it=>it.rx && it.rx.kind==="top") : -1;
       return main>0 ? `<div class="src" style="color:#e8b04a;margin-top:-2px">Heads up: your main lift (${esc(plan.items[main].name)}) is now #${main+1}, so it'll feel heavier after the others. Weights below are adjusted for the new order; ease off more if form slips.</div>` : `<div class="src" style="margin-top:-2px">Your order for today. Weights are adjusted for where each lift falls. Next time goes back to normal.</div>`; })()}
@@ -3504,7 +3508,7 @@ function renderPlan(a){
           <div class="altline">Not sure how to do one? ${alts.slice(0,4).map(a=>`<a href="${howTo(a)}" target="_blank" rel="noopener">${esc(a)}</a>`).join(" · ")}</div></div>`:""}
       </div>`; }).join("")}
     ${extrasBlock(plan)}
-    <div class="hint">${isCardioDay(a.split)?"Abs: controlled reps, stop with 1–2 left. Rest 45–60 sec. Log cardio under Lifts → Cardio; it counts as this day.":call==="comp"?"Stop each set with 1–2 reps left. Rest 2–3 min on the top set.":plan.mine?"Beat last time with clean form. If it turns into a grind, matching last time is a win. Rest 60–90 sec.":"Stop each set with about 2 reps left. Rest 60–90 sec."}
+    <div class="hint">${isCardioOnly(a.split)?"Log it under Lifts → Cardio (or tap the row above); it counts as this day. Want some lifting too? Use ＋ Add an exercise.":isLightDay(a.split)&&!isCardioDay(a.split)?"Controlled reps, stop with 1–2 left. Rest 45–60 sec. Abs recover fast, so these can go on any day too.":isCardioDay(a.split)?"Abs: controlled reps, stop with 1–2 left. Rest 45–60 sec. Log cardio under Lifts → Cardio; it counts as this day.":call==="comp"?"Stop each set with 1–2 reps left. Rest 2–3 min on the top set.":plan.mine?"Beat last time with clean form. If it turns into a grind, matching last time is a win. Rest 60–90 sec.":"Stop each set with about 2 reps left. Rest 60–90 sec."}
       ${anyMissing?" Lifts without a weight get one once you've logged them.":""} Tap an exercise to log it.</div>
   </div>`;
   currentPlan=plan;
@@ -3539,13 +3543,14 @@ function moveEx(i, d){
 function toggleReorder(){ reorderOn=!reorderOn; openSwap=null; renderCall(); }
 function resetOrder(){ saveOrder(null); reorderOn=false; toast("Back to the planned order"); renderCall(); }
 // Cardio / Abs day: cardio first, then the ab work below it.
-function cardioBlock(call){
+function cardioBlock(call, only){
   const done=cardioOn(form.date), min=done.reduce((a,e)=>a+(e.min||0),0);
   const what = call==="comp"
     ? "Hard day: intervals. Try 8–10 rounds of 30 sec hard, 90 sec easy (bike, rower, sprints or stairs), with 5 min easy on each end. About 25 min."
+    : only ? "Steady cardio, 30–45 min at a pace where you can still talk: incline walk, bike, elliptical, stairs, or a run. Split it across two machines if you get bored."
     : "Steady cardio, 30–40 min at a pace where you can still talk: incline walk, bike, elliptical or stairs.";
   return `<div class="px" onclick="openCardioLog()"><div class="i ${min?"done":""}">${min?"✓":"🏃"}</div>
-    <div><div class="nm">Cardio${min?` · ${min} min done`:""}</div><div class="rx">${min ? esc(done.map(cName).join(", ")) : what}</div>${min?"":`<div class="ls">Then the ab work below.</div>`}</div><div class="go">›</div></div>`;
+    <div><div class="nm">Cardio${min?` · ${min} min done`:""}</div><div class="rx">${min ? esc(done.map(cName).join(", ")) : what}</div>${min||only?"":`<div class="ls">Then the ab work below.</div>`}</div><div class="go">›</div></div>`;
 }
 // Anything that opens Lifts to log a lift goes to the lifting side, even if you were last on Cardio.
 function goLifts(){ lMode="lift"; showView("lifts"); }
