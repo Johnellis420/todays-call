@@ -831,7 +831,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.40.0";
+const APP_VERSION = "1.40.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1274,7 +1274,7 @@ function renderCal(){
     if(t && t!=="Rest") bits.push(`Trained <b>${esc(t)}</b>${lifted?` · ${new Set(liftEntries(calSel).map(e=>e.name)).size} exercises`:""}`);
     if(t==="Rest") bits.push("Rest day");
     if(cd.length) bits.push(`Cardio · ${cd.reduce((a,x)=>a+(x.min||0),0)} min`);
-    det=`<div class="hint" style="color:var(--text);margin-top:10px"><b>${nice(calSel)}</b><br>${bits.length?bits.join("<br>"):"Nothing logged"}${lifted?`<br><button type="button" class="linkbtn" onclick="showView('lifts');openLiftDay('${calSel}')">Open in Lifts ›</button>`:""}</div>`;
+    det=`<div class="hint" style="color:var(--text);margin-top:10px"><b>${nice(calSel)}</b><br>${bits.length?bits.join("<br>"):"Nothing logged"}${lifted?`<br><button type="button" class="linkbtn" onclick="goLifts();openLiftDay('${calSel}')">Open in Lifts ›</button>`:""}</div>`;
   }
   const S=calStats(calRange), pct=S.n?Math.round(S.wo/S.n*100):0;
   const rl={all:"All time","30":"Last 30 days","7":"Last week"};
@@ -2362,7 +2362,7 @@ function renderMuscleCard(){
     ${gaps.length?`<div class="bwnote" style="color:var(--hyper)">${gaps.map(g=>`Your ${esc(g.why)}. ${esc(g.fix)}`).join(" ")}</div>`:""}
     ${R.behind.length?`<div class="bwnote" style="color:var(--hyper)">${R.behind.map(k=>MUS_LABEL[k]).join(", ")} ${R.behind.length===1?musVerb(R.behind[0]):"are"} behind your usual. Pick <b>More exercises</b> after a session that trains ${R.behind.length===1&&musVerb(R.behind[0])==="is"?"it":"them"}, and the app adds an exercise for ${R.behind.length===1&&musVerb(R.behind[0])==="is"?"it":"them"}.</div>`:""}
     ${none.length?`<div class="hint" style="margin-top:6px">Not trained this week: ${none.join(", ")}</div>`:""}
-    ${(()=>{ const unk=[...new Set(Object.keys(lifts).filter(d=>d>shift(localDate(new Date()),-28)).flatMap(d=>liftEntries(d).map(e=>e.name)))].filter(n=>!musKnown(n)); return unk.length?`<div class="bwnote" style="color:var(--accent)">Not counted yet: ${unk.map(n=>`<button type="button" class="mtag unk" onclick="showView('lifts');askMuscle('${jsq(n)}')">${esc(n)}</button>`).join(" ")} Tap one to pick its muscle.</div>`:""; })()}
+    ${(()=>{ const unk=[...new Set(Object.keys(lifts).filter(d=>d>shift(localDate(new Date()),-28)).flatMap(d=>liftEntries(d).map(e=>e.name)))].filter(n=>!musKnown(n)); return unk.length?`<div class="bwnote" style="color:var(--accent)">Not counted yet: ${unk.map(n=>`<button type="button" class="mtag unk" onclick="goLifts();askMuscle('${jsq(n)}')">${esc(n)}</button>`).join(" ")} Tap one to pick its muscle.</div>`:""; })()}
     <div class="hint">Green zone: 10–20 sets a week, the range most research finds works well for growth. Grey tick: your usual week${R.hasBase?"":" (shows after 2 weeks of logging)"}. Helper muscles count half: bench is 1 set of chest plus ½ triceps and ½ shoulders. Back and shoulders are split by region: rows hit the upper back most and pulldowns hit the lats most, while pressing covers the front delts but barely works the side and rear delts, so those need their own exercises.</div>`;
 }
 // What to pick under "Next time?" for this session.
@@ -3275,7 +3275,7 @@ function renderHistProgress(){
     ${line}
     ${chartSVG(f.slice(-20), r=>isSet ? r.c : r.m, unit)}
     ${loaded ? maxBox(exName, est) : ""}
-    <ul class="sess">${f.slice(-8).reverse().map(r=>`<li onclick="showView('lifts');openLiftDay('${r.date}')" style="cursor:pointer"><span><span class="tbadge ${r.type}">${r.type==="heavy"?"Heavy":"Hyper"}</span>${nice(r.date)} ›</span><span>${esc(r.txt)}</span></li>`).join("")}</ul>
+    <ul class="sess">${f.slice(-8).reverse().map(r=>`<li onclick="goLifts();openLiftDay('${r.date}')" style="cursor:pointer"><span><span class="tbadge ${r.type}">${r.type==="heavy"?"Heavy":"Hyper"}</span>${nice(r.date)} ›</span><span>${esc(r.txt)}</span></li>`).join("")}</ul>
     <div class="hint">${hpSel.startsWith("ex:") ? (metricLbl==="Best set" ? `Hypertrophy progress = your best set (weight and reps), so 155×13 beats 145×12 even on a shorter day. The chart shows each best set as an estimated 1-rep max. ${f.length} session${f.length===1?"":"s"}.` : metricLbl==="Best reps" ? "Bodyweight exercise: tracked by best reps." : metricLbl==="Assistance" ? "Assisted exercise: tracked by the least assistance you used. Lower is better." : "Estimated 1-rep max from your best set, so a 5-rep day and a 10-rep day compare fairly.") : "Session volume = weight × reps × sets across the whole day."} Heavy vs hypertrophy comes from that day's call (or from your reps if you didn't check in).</div>`;
 }
 document.getElementById("hpSel").addEventListener("change", e=>{ hpSel=e.target.value; renderHistProgress(); });
@@ -3507,6 +3507,8 @@ function cardioBlock(call){
   return `<div class="px" onclick="openCardioLog()"><div class="i ${min?"done":""}">${min?"✓":"🏃"}</div>
     <div><div class="nm">Cardio${min?` · ${min} min done`:""}</div><div class="rx">${min ? esc(done.map(cName).join(", ")) : what}</div>${min?"":`<div class="ls">Then the ab work below.</div>`}</div><div class="go">›</div></div>`;
 }
+// Anything that opens Lifts to log a lift goes to the lifting side, even if you were last on Cardio.
+function goLifts(){ lMode="lift"; showView("lifts"); }
 function openCardioLog(){ liftDate=form.date; planCtx=null; lMode="cardio"; showView("lifts"); window.scrollTo(0,0); }
 // Extras: anything you logged today that wasn't on the plan shows under it, and ➕ adds another.
 let addOpen=false;
@@ -3528,7 +3530,7 @@ function splitPool(sp){   // everything you've done on this split day before, mo
 }
 function toggleAdd(){ addOpen=!addOpen; renderCall(); }
 function openExtra(name){
-  addOpen=false; liftDate=form.date; showView("lifts"); planCtx=null;
+  addOpen=false; liftDate=form.date; goLifts(); planCtx=null;
   const i=document.getElementById("exName"); i.value=name;
   if(name){ prefilledFor=(canonName(name)||"").toLowerCase(); prefill(name); } else { document.getElementById("wIn").value=""; document.getElementById("rIn").value=""; document.getElementById("sIn").value=1; }
   setWLabel(); renderLastTime(); window.scrollTo(0,0); if(!name) setTimeout(()=>i.focus(),50);
@@ -3536,7 +3538,7 @@ function openExtra(name){
 let planCtx=null;   // the plan slot you opened from Today, so a substitute you log counts for it
 function openLift(i){
   const it=currentPlan?.items[i]; if(!it) return;
-  liftDate=form.date; showView("lifts");
+  liftDate=form.date; goLifts();
   planCtx={date:form.date, slot:it.orig, name:it.name, planNames:currentPlan.items.map(x=>x.name.toLowerCase())};
   document.getElementById("exName").value=it.name;
   document.getElementById("wIn").value = it.w!=null ? it.w : (it.bw?0:"");
