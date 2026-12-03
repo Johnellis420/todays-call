@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.47.0";
+const APP_VERSION = "1.48.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1305,12 +1305,15 @@ function heavyRule(date, split, G){
   const trainedDays=Object.keys(lifts).filter(d=>d<date && liftEntries(d).length).sort().reverse();
   const lastSame=trainedDays.find(d=>trainedOn(d)===split);
   const days=Number.isInteger(profile && profile.days) ? profile.days : 5, cap=days>=5?2:1;
-  const heavyWeek=trainedDays.filter(d=>d>=shift(date,-6) && logs[d] && logs[d].call==="comp").length;
-  let block=null;
-  if(newLifter(date)) block="Your first 4 weeks: moderate weights while you learn the lifts";
-  else if(lastSame && logs[lastSame] && logs[lastSame].call==="comp") block=`Last ${split} day (${nice(lastSame)}) was heavy, so this one builds volume`;
-  else if(heavyWeek>=cap) block=`${heavyWeek} heavy day${heavyWeek===1?"":"s"} in the last week already <span class="pv">(max ${cap})</span>`;
-  return {bar, typ, block};
+  const heavyWeek=trainedDays.filter(d=>d>=shift(date,-6) && sessionKind(d)==="heavy").length;
+  // Balance per split day: never two heavy in a row, and due for heavy after two volume sessions in a row.
+  const sameRecent=trainedDays.filter(d=>trainedOn(d)===split).slice(0,2).map(sessionKind);
+  const due = sameRecent.length===2 && sameRecent.every(k=>k==="volume");
+  let block=null, hard=false;
+  if(newLifter(date)){ block="Your first 4 weeks: moderate weights while you learn the lifts"; hard=true; }
+  else if(lastSame && sessionKind(lastSame)==="heavy"){ block=`Last ${split} day (${nice(lastSame)}) was heavy, so this one builds volume`; hard=true; }
+  else if(heavyWeek>=cap && !due) block=`${heavyWeek} heavy day${heavyWeek===1?"":"s"} in the last week already <span class="pv">(max ${cap})</span>`;
+  return {bar, typ, block, hard, due: due && !hard};
 }
 function assess(f){
   if(typeof f.sleepH!=="number" || f.sleepQ==null || f.sore==null || f.energy==null) return null;
@@ -1343,8 +1346,10 @@ function assess(f){
   const bar=H.bar-(restTmr?2:0);
   if(forceRest || s<G.rest || (f.sore===5 && f.energy<=2)) call="rest";
   else if(s>=bar && f.sore<=3 && !H.block) call="comp";
+  else if(H.due && s>=G.heavy && f.sore<=3){ call="comp"; why.push([`Due: your last 2 ${esc(split)} days were volume days`,"Heavy day","pos"]); }
   else call="hyper";
-  if(call!=="rest" && s>=bar && f.sore<=3 && H.block) why.push([H.block,"Volume day",""]);
+  if(call!=="comp" && s>=bar && f.sore<=3 && H.block) why.push([H.block,"Volume day",""]);
+  if(call!=="comp" && call!=="rest" && H.due && !(s>=G.heavy && f.sore<=3)) why.push([`Due for a heavy ${esc(split)} day, but not today <span class="pv">(needs ${G.heavy}+ and soreness 3 or less)</span>`,"Volume day",""]);
   why.push([H.typ!=null ? `Heavy bar: your usual ${H.typ} + 3` : `Heavy bar <span class="pv">(until it learns your usual)</span>`, bar+"+", ""]);
   return {score:s, call, why, streak, split, P, bar};
 }
@@ -3506,14 +3511,35 @@ function saveMax(name, id){
 }
 function clearMax(name){ const m={...maxes()}; delete m[name.toLowerCase()]; profile.maxes=m; store(KEYS.profile, profile); toast("Tested max removed. Using your estimate"); renderHistProgress(); }
 
+/* What kind of session a day actually was, from what you logged, not what was recommended.
+   Heavy = at least one loaded compound set of 6 reps or fewer. You can override it on the
+   feedback card (lifts[d].kind). Drives History's heavy/volume buckets and the heavy-day rules. */
+function sessionKind(d){
+  const v=lifts[d], es=liftEntries(d); if(!es.length) return null;
+  if(v && !Array.isArray(v) && (v.kind==="heavy" || v.kind==="volume")) return v.kind;
+  return autoKind(d);
+}
+function autoKind(d){
+  const es=liftEntries(d); if(!es.length) return null;
+  return es.some(e=>e.w>0 && e.r>0 && e.r<=6 && isCompound(e.name) && !isAssisted(e.name)) ? "heavy" : "volume";
+}
+function heavyProof(d){
+  const e=liftEntries(d).filter(e=>e.w>0 && e.r>0 && e.r<=6 && isCompound(e.name) && !isAssisted(e.name)).sort((a,b)=>b.w-a.w)[0];
+  return e ? `${fmtW(e.w)}×${e.r} on ${e.name}` : "";
+}
+function setKind(d, k){
+  const v=lifts[d]; if(!v || Array.isArray(v)) return;
+  const nv={...v}; if(!k || k===autoKind(d)) delete nv.kind; else nv.kind=k;
+  const next={...lifts, [d]:nv}; if(store(KEYS.lifts, next)){ lifts=next; toast(`Counted as a ${(nv.kind||autoKind(d))==="heavy"?"heavy":"volume"} day`); }
+  renderCall(); if(view==="lifts") renderLifts(); if(view==="hist") renderHist();
+}
+
 /* ================= history: progress by exercise or split day ================= */
 let hpSel=null, hpMode="all";
-function dayType(d, sets){
-  const c=logs[d] && logs[d].call;
-  if(c==="comp") return "heavy";
-  if(c==="hyper"||c==="rest") return "hyper";
-  const top=sets && sets.length ? sets.reduce((a,e)=>e.w>a.w?e:a, sets[0]) : null;
-  return top && top.r<=6 ? "heavy" : "hyper";
+function dayType(d){
+  const k=sessionKind(d);
+  if(k) return k==="heavy" ? "heavy" : "hyper";
+  return logs[d] && logs[d].call==="comp" ? "heavy" : "hyper";
 }
 function renderHistProgress(){
   const sel=document.getElementById("hpSel"), body=document.getElementById("hpBody"), modeEl=document.getElementById("hpMode");
@@ -3645,8 +3671,15 @@ function renderFeedback(id, date){
   const split=(lifts[date] && !Array.isArray(lifts[date]) && lifts[date].split) || splitFor(date);
   const f=feedback[date]||{}, sg=fbSuggest(date);
   const btns=(list,key)=>list.map(([v,l])=>`<button type="button" class="${f[key]===v?"on":""} ${key==="vol"&&sg&&sg.vol===v&&f.vol!==v?"sug":""}" onclick="setFb('${date}','${key}','${v}')">${l}</button>`).join("");
+  const kind=sessionKind(date), auto=autoKind(date), rec=logs[date] && logs[date].call, mine=kind!==auto;
+  const recK = rec==="comp" ? "heavy" : rec==="hyper" ? "volume" : null;
+  const kindNote = mine ? "You set this." : kind==="heavy" ? `From your sets: ${esc(heavyProof(date))}.` : "From your sets: nothing heavier than 7+ reps on a main lift.";
+  const offRec = recK && recK!==kind ? ` Today was called a ${recK} day, and that's fine: it's logged as what you did${kind==="heavy"?`, so your next ${esc(split)} day builds volume`:""}.` : "";
   el.innerHTML=`<div class="card fb">
     ${timeLine(date)}
+    <label class="l">Counted as</label>
+    <div class="seg2" id="kindSeg-${date}"><button type="button" class="${kind==="volume"?"on":""}" aria-pressed="${kind==="volume"}" onclick="setKind('${date}','volume')">Volume day</button><button type="button" class="${kind==="heavy"?"on":""}" aria-pressed="${kind==="heavy"}" onclick="setKind('${date}','heavy')">Heavy day</button></div>
+    <div class="hint" style="margin-bottom:14px">${kindNote}${offRec}</div>
     <label class="l">How was today's ${esc(split)}?</label>
     <div class="seg2 fb4">${btns(FEEL,"feel")}</div>
     <label class="l" style="margin-top:14px">Next time?</label>
@@ -4058,7 +4091,7 @@ function bump(id,d){
 }
 function writeLifts(date, entries, msg){
   const next={...lifts};
-  if(entries.length) next[date]={split:splitFor(date), entries}; else delete next[date];
+  if(entries.length){ next[date]={split:splitFor(date), entries}; const k=lifts[date] && lifts[date].kind; if(k) next[date].kind=k; } else delete next[date];
   if(store(KEYS.lifts, next)){ lifts=next; if(msg) toast(msg); }
   renderLifts(); checkBadges();
 }
@@ -4353,7 +4386,7 @@ function changeUnits(v){
   if(v===profile.units) return;
   const f = v==="kg" ? 1/2.2046 : 2.2046;
   const rnd = x => v==="kg" ? Math.round(x*f*4)/4 : Math.round(x*f*2)/2;
-  const next={}; Object.keys(lifts).forEach(d=>{ const es=liftEntries(d).map(e=>({...e, w: e.w>0 ? rnd(e.w) : 0})); const v0=lifts[d]; next[d]={split:(v0&&v0.split)||null, entries:es}; });
+  const next={}; Object.keys(lifts).forEach(d=>{ const es=liftEntries(d).map(e=>({...e, w: e.w>0 ? rnd(e.w) : 0})); const v0=lifts[d]; next[d]={split:(v0&&v0.split)||null, entries:es}; if(v0 && (v0.kind==="heavy"||v0.kind==="volume")) next[d].kind=v0.kind; });
   if(!store(KEYS.lifts,next)) return;
   lifts=next;
   { const L={...logs}; let ch=false; Object.keys(L).forEach(d=>{ if(typeof L[d].bw==="number"){ L[d]={...L[d], bw:Math.round(L[d].bw*f*10)/10}; ch=true; } }); if(ch && store(KEYS.logs,L)){ logs=L; form=fromLog(form.date); } }
@@ -4497,7 +4530,7 @@ function applyBackup(d){
       if(typeof e.kcal==="number" && e.kcal>=0 && e.kcal<20000) o.kcal=Math.round(e.kcal);
       if(typeof e.updatedAt==="string") o.updatedAt=e.updatedAt.slice(0,40);
       L[k]=o; });
-    const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length) X[k]={split:(v&&v.split)||null, entries:es}; });
+    const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length){ X[k]={split:(v&&v.split)||null, entries:es}; if(v && (v.kind==="heavy"||v.kind==="volume")) X[k].kind=v.kind; } });
     const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
           if(Array.isArray(f.which)) { const w=f.which.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); if(w.length) o.which=w; }

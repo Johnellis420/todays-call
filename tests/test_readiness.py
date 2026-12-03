@@ -13,13 +13,13 @@ def prep(page, days=None):
         page.evaluate(f"profile.days = {days}; store(KEYS.profile, profile)")
 
 
-def history(page, scores, call="hyper", split_of=None):
-    """Check-ins (and a lifting day) for the days before TODAY, newest last."""
+def history(page, scores, call="hyper", lifting=True):
+    """Check-ins (and, if lifting, a volume session) for the days before TODAY, newest last."""
     page.evaluate(f"""(() => {{
       const sc = {scores!r}; const S = profile.split.map(d => d.name);
       sc.forEach((v, i) => {{ const d = shift('{TODAY}', -(sc.length - i) * 2);   // every other day, so no streaks
         logs[d] = {{date: d, sleepH: 7.5, sleepQ: 4, sore: 2, energy: 4, score: v, call: '{call}'}};
-        lifts[d] = {{split: S[i % S.length], entries: [{{id: 'h' + i, name: 'Barbell Bench Press', w: 135, r: 8, s: 3}}]}}; }});
+        if ({'true' if lifting else 'false'}) lifts[d] = {{split: S[i % S.length], entries: [{{id: 'h' + i, name: 'Barbell Bench Press', w: 135, r: 8, s: 3}}]}}; }});
       store(KEYS.logs, logs); store(KEYS.lifts, lifts); }})()""")
 
 
@@ -30,7 +30,7 @@ def call_for(page, sleep=None, q=4, sore=2, energy=4):
 
 def test_an_ordinary_good_morning_is_a_volume_day_once_it_knows_you(page):
     prep(page, days=7)
-    history(page, [82, 84, 83, 81, 85, 83, 82, 84])
+    history(page, [82, 84, 83, 81, 85, 83, 82, 84], lifting=False)
     a = call_for(page)                     # the same kind of morning as usual
     assert a["call"] == "hyper", a["score"]
     assert a["bar"] >= 84
@@ -58,13 +58,67 @@ def test_heavy_alternates_per_split_day(page):
 
 def test_heavy_is_capped_per_week(page):
     prep(page, days=4)                     # 4 days a week: max 1 heavy day
-    history(page, [60, 62, 61, 63, 60, 62, 61, 63])
-    page.evaluate(f"""(() => {{ const d = shift('{TODAY}', -2); logs[d].call = 'comp'; store(KEYS.logs, logs); }})()""")
-    page.evaluate(f"""(() => {{ const d = shift('{TODAY}', -2); lifts[d].split = profile.split[profile.split.length-1].name;
+    history(page, [60, 62, 61, 63, 60, 62, 61, 63], lifting=False)
+    page.evaluate(f"""(() => {{ const d = shift('{TODAY}', -2);
+      lifts[d] = {{split: profile.split[profile.split.length-1].name, entries: [{{id: 'hv', name: 'Barbell Back Squat', w: 275, r: 5, s: 3}}]}};
       store(KEYS.lifts, lifts); }})()""")
     a = call_for(page, q=5, sore=1, energy=5)
     assert a["call"] == "hyper"
     assert any("heavy day" in w[0] and "max 1" in w[0] for w in a["why"])
+
+
+def two_volume_sessions_of_todays_split(page):
+    split = page.evaluate(f"plannedSplit('{TODAY}')")
+    page.evaluate(f"""(() => {{ for (const [i, back] of [[1, 9], [2, 4]]) {{ const d = shift('{TODAY}', -back);
+      lifts[d] = {{split: {split!r}, entries: [{{id: 'v' + i, name: 'Barbell Bench Press', w: 155, r: 10, s: 3}}]}}; }}
+      store(KEYS.lifts, lifts);
+      prefs.dayPlan = {{...(prefs.dayPlan || {{}}), ['{TODAY}']: {split!r}}}; store(KEYS.prefs, prefs); }})()""")
+    return split
+
+
+def test_due_for_heavy_after_two_volume_sessions(page):
+    prep(page, days=7)
+    history(page, [90, 92, 91, 93, 90, 92, 91, 93], lifting=False)   # usual is high, so the bar is out of reach
+    split = two_volume_sessions_of_todays_split(page)
+    a = call_for(page)                     # an ordinary morning
+    assert a["call"] == "comp", (a["score"], a["bar"])
+    assert any("Due" in w[0] for w in a["why"])
+
+
+def test_due_still_needs_a_decent_morning(page):
+    prep(page, days=7)
+    two_volume_sessions_of_todays_split(page)
+    a = call_for(page, q=2, sore=4, energy=2)
+    assert a["call"] != "comp"
+
+
+def test_heavy_logged_on_a_volume_day_counts_as_heavy(page):
+    """Going against the call: what you did is what's logged, and the next same day builds volume."""
+    prep(page, days=7)
+    split = page.evaluate(f"plannedSplit('{TODAY}')")
+    page.evaluate(f"""(() => {{ const d = shift('{TODAY}', -5);
+      logs[d] = {{date: d, sleepH: 7, sleepQ: 3, sore: 2, energy: 3, score: 60, call: 'hyper'}};
+      lifts[d] = {{split: {split!r}, entries: [{{id: 'a', name: 'Barbell Bench Press', w: 225, r: 4, s: 2}}]}};
+      store(KEYS.logs, logs); store(KEYS.lifts, lifts);
+      prefs.dayPlan = {{...(prefs.dayPlan || {{}}), ['{TODAY}']: {split!r}}}; store(KEYS.prefs, prefs); }})()""")
+    assert page.evaluate(f"sessionKind(shift('{TODAY}', -5))") == "heavy"
+    assert page.evaluate(f"dayType(shift('{TODAY}', -5))") == "heavy"
+    a = call_for(page, q=5, sore=1, energy=5)
+    assert a["call"] == "hyper" and any("was heavy" in w[0] for w in a["why"])
+
+
+def test_you_can_override_how_a_day_counts(page):
+    prep(page, days=7)
+    page.evaluate(f"""(() => {{ const d = '{TODAY}'; lifts[d] = {{split: profile.split[0].name,
+      entries: [{{id: 'a', name: 'Barbell Bench Press', w: 135, r: 10, s: 3}}]}}; store(KEYS.lifts, lifts); renderCall(); }})()""")
+    assert page.evaluate(f"sessionKind('{TODAY}')") == "volume"
+    page.click(f"#fbToday button:has-text('Heavy day')")
+    assert page.evaluate(f"sessionKind('{TODAY}')") == "heavy"
+    assert page.evaluate(f"JSON.parse(localStorage.getItem('tc.lifts'))['{TODAY}'].kind") == "heavy"
+    page.evaluate("changeUnits('kg')")
+    assert page.evaluate(f"lifts['{TODAY}'].kind") == "heavy", "survives a unit switch"
+    page.click(f"#fbToday button:has-text('Volume day')")
+    assert page.evaluate(f"lifts['{TODAY}'].kind") is None, "back to automatic"
 
 
 def test_new_user_needs_a_clearly_good_morning_for_heavy(page):
