@@ -31,7 +31,7 @@ def test_checkin_saves_and_survives_reload(page):
     check_in(page)
     page.wait_for_function("document.getElementById('callCard').textContent.length > 20")
     call = page.text_content("#callCard")
-    assert re.search(r"Rest|Hypertrophy|Heavy", call), call
+    assert re.search(r"Rest|Volume|Heavy", call), call
     page.reload()
     page.wait_for_selector("#viewToday:not(.hide)")
     logs = page.evaluate("JSON.parse(localStorage.getItem('tc.logs'))")

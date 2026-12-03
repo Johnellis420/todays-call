@@ -18,7 +18,7 @@ OVERFLOW = """
 """
 
 
-@pytest.mark.parametrize("width", [375, 390, 430])
+@pytest.mark.parametrize("width", [375, 390, 440])
 def test_no_overflow(page, width):
     page.set_viewport_size({"width": width, "height": 844})
     for step in range(0, 9):
