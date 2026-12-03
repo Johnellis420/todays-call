@@ -846,7 +846,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.45.0";
+const APP_VERSION = "1.45.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1262,6 +1262,14 @@ function renderForm(){
   const isNum = el => el && el.tagName==="INPUT" && (el.type==="number" || /^(decimal|numeric)$/.test(el.getAttribute("inputmode")||""));
   let fresh=null;
   document.addEventListener("focusin", e=>{ const el=e.target; if(!isNum(el)) return; fresh=el; setTimeout(()=>{ try{ el.select(); if(el.type!=="number") el.setSelectionRange(0, el.value.length); }catch(_){} }, 0); });
+  // Tapping a button while typing: leaving the field can redraw things (the plate counter, hints) and move
+  // the button out from under the finger, so the tap missed unless it was dead center. Keep the focus
+  // in the field until the tap lands, then leave the field (so its change handlers run) just before the
+  // button's own handler.
+  const isField = el => el && (el.tagName==="TEXTAREA" || el.tagName==="SELECT" || (el.tagName==="INPUT" && !/^(button|submit|checkbox|radio|file|range)$/.test(el.type)));
+  const tapTarget = e => e.target && e.target.closest && e.target.closest('button, .btn, [role="button"], .px, .chips > *');
+  document.addEventListener("mousedown", e=>{ const t=tapTarget(e), a=document.activeElement; if(t && isField(a) && !t.contains(a)) e.preventDefault(); }, true);
+  document.addEventListener("click", e=>{ const t=tapTarget(e), a=document.activeElement; if(t && isField(a) && !t.contains(a)) a.blur(); }, true);
   // keep the selection when the tap's mouseup lands (Safari would otherwise drop the cursor in the middle)
   document.addEventListener("mouseup", e=>{ if(e.target===fresh){ e.preventDefault(); fresh=null; } });
   document.addEventListener("touchend", e=>{ if(e.target===fresh) setTimeout(()=>{ try{ fresh&&fresh.select(); }catch(_){} fresh=null; }, 0); }, {passive:true});
