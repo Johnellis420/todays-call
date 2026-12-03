@@ -846,7 +846,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.44.1";
+const APP_VERSION = "1.45.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2086,7 +2086,7 @@ function buildPlan(date, split, call){
     if(p.added && orig===p.added) txt+=`<div class="ls" style="color:var(--ok)">Added from your feedback</div>`;
     return {name, orig, rx, w, w2, bw, txt, st};
   });
-  let names=p.names, items=mk(names, null), fit=null;
+  let names=p.names, items=mk(names, null), fit=null, capOut=null;
   const B=liftBudget(call);
   if(B && !dl){
     let est=estMinutes(items, call), cap={}, cappedSet=new Set(), dropped=[];
@@ -2097,9 +2097,13 @@ function buildPlan(date, split, call){
         for(let i=names.length-1;i>=1;i--){ const c=prim.filter(x=>x===prim[i]).length; if(c>best){ best=c; k=i; } }
         if(k<0) k=names.length-1; dropped.push(names[k]); cappedSet.delete(names[k]); names=names.filter((_,j)=>j!==k); items=mk(names,cap); est=estMinutes(items,call); } };
     if(over()){ tryCap(3); tryDrop(4); tryCap(2); tryDrop(3); }
-    fit={budget:B, est, capped:cappedSet.size, dropped};
+    fit={budget:B, est, capped:cappedSet.size, dropped}; capOut=cap;
     if(dropped.length) p.pool=[...dropped, ...(p.pool||[]).filter(n=>!dropped.includes(n))];
   }
+  // Exercises you added from ＋ Add an exercise: go at the bottom with targets like any other row,
+  // and are never trimmed to fit the session length (you asked for them).
+  const adds=dayAdds(date).filter(n=>!names.some(x=>sameEx(x,n)) && !items.some(it=>sameEx(it.name,n)));
+  if(adds.length){ const all=mk([...names, ...adds], capOut); items=[...items, ...all.slice(names.length).map(it=>({...it, added:true}))]; names=[...names, ...adds]; }
   const ord=dayOrder()[date]; let ordered=false;
   if(Array.isArray(ord) && ord.length){ const pos=n=>{ const k=ord.indexOf(n); return k<0 ? 999 : k; };
     const before=items.map(it=>it.orig).join("|"); items=items.map((it,k)=>[it,k]).sort((x,y)=>pos(x[0].orig)-pos(y[0].orig) || x[1]-y[1]).map(x=>x[0]);
@@ -3530,7 +3534,8 @@ function renderPlan(a){
         <div class="i ${it.isDone?"done":""}">${it.isDone?"✓":i+1}</div>
         <div><div class="nm">${esc(it.name)}${isStretch(it.name)?' <span class="stag" title="Loads the muscle in a stretched position">↔ stretch</span>':""}</div>${it.name!==it.orig?`<div class="was">instead of ${esc(it.orig)}</div>`:""}${it.subAs && !done.has(it.name.toLowerCase())?`<div class="was" style="color:var(--ok)">✓ Done as ${esc(it.subAs)}</div>`:""}<div class="rx">${it.txt}</div>
           ${it.st?`<div class="ls">Last: ${esc(setsText(it.st.last.sets))} (${nice(it.st.last.date)})</div>`:""}
-          <div class="acts">${howToBtn(it.name)}${alts.length?`<button type="button" class="swapb ${openSwap===i?"on":""}" onclick="event.stopPropagation();toggleSwap(${i})">⇄ Swap</button>`:""}</div></div>
+          ${it.added?`<div class="ls" style="color:var(--ok)">You added this today</div>`:""}
+          <div class="acts">${howToBtn(it.name)}${alts.length?`<button type="button" class="swapb ${openSwap===i?"on":""}" onclick="event.stopPropagation();toggleSwap(${i})">⇄ Swap</button>`:""}${it.added && !it.isDone?`<button type="button" class="swapb" onclick="event.stopPropagation();removeAdd('${jsq(it.orig)}')">✕ Remove</button>`:""}</div></div>
         ${reorderOn?`<div class="mvb" onclick="event.stopPropagation()"><button type="button" aria-label="Move up" ${i===0?"disabled":""} onclick="moveEx(${i},-1)">↑</button><button type="button" aria-label="Move down" ${i===plan.items.length-1?"disabled":""} onclick="moveEx(${i},1)">↓</button></div>`:`<div class="go">›</div>`}
         ${openSwap===i && !reorderOn?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${alts.map(a=>`<button type="button" class="${hasEq(a)?"":"na"} ${mineSet.has(a)?"mine":""}" onclick="pickSwap(${i},'${jsq(a)}')">${a===it.orig?"↺ Back to ":""}${esc(a)}<small>${mineSet.has(a)?"from your "+esc(plan.split)+" days":esc(eqText(a))}${isStretch(a)?" · ↔ stretch":""}${hasEq(a)?"":" · not in your equipment"}</small></button>`).join("")}</div>
           <div class="swsearch"><input type="search" id="swSearch" placeholder="🔎 Search any exercise (e.g. hack squat, cable)" autocomplete="off" autocapitalize="off" enterkeyhint="search" oninput="swapSearch(${i},this.value)"><div id="swRes" class="chips"></div></div>
@@ -3597,13 +3602,32 @@ function extrasBlock(plan){
   const have=new Set([...inPlan, ...extra.map(n=>n.toLowerCase())]);
   const sug=[...new Set([...(plan.pool||[]), ...splitPool(plan.split)])].filter(n=>!have.has(n.toLowerCase())).slice(0,8);
   return `${extra.length?`<div class="src" style="margin:10px 0 -4px">Added today</div>`:""}${rows}
-    <div class="px addx" onclick="toggleAdd()"><div class="i">＋</div><div><div class="nm">Add an exercise</div><div class="rx">${addOpen?"Pick one or type your own":"Anything extra you do today shows up here"}</div></div><div class="go">${addOpen?"×":"›"}</div></div>
-    ${addOpen?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${sug.map(n=>`<button type="button" onclick="openExtra('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}</small></button>`).join("")}<button type="button" onclick="openExtra('')">✏️ Type my own</button></div></div>`:""}`;
+    <div class="px addx" onclick="toggleAdd()"><div class="i">＋</div><div><div class="nm">Add an exercise</div><div class="rx">${addOpen?"Pick one to add it to today's plan, or type your own":"Add one to today's plan, or log anything extra"}</div></div><div class="go">${addOpen?"×":"›"}</div></div>
+    ${addOpen?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${sug.map(n=>`<button type="button" onclick="addToPlan('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}</small></button>`).join("")}<button type="button" onclick="openExtra('')">✏️ Type my own</button></div></div>`:""}`;
 }
 function splitPool(sp){   // everything you've done on this split day before, most recent first
   const out=[]; Object.keys(lifts).filter(d=>d<form.date && splitOfDate(d)===sp).sort().reverse().forEach(d=>liftEntries(d).forEach(e=>{ if(!out.includes(e.name)) out.push(e.name); })); return out;
 }
 function toggleAdd(){ addOpen=!addOpen; renderCall(); }
+const dayAdds = d => { const A=prefs.dayAdds; return (A && typeof A==="object" && Array.isArray(A[d])) ? A[d] : []; };
+function setDayAdds(d, list){
+  const A={...(prefs.dayAdds||{})}, keep=shift(localDate(new Date()),-14); Object.keys(A).forEach(k=>{ if(k<keep) delete A[k]; });
+  if(list.length) A[d]=list.slice(0,12); else delete A[d];
+  prefs={...prefs, dayAdds:A}; store(KEYS.prefs, prefs);
+}
+// Picking a suggestion puts it on today's plan (bottom, with a suggested weight). Log it from there like any row.
+function addToPlan(name){
+  addOpen=false;
+  if(!dayAdds(form.date).some(n=>sameEx(n,name))) setDayAdds(form.date, [...dayAdds(form.date), name]);
+  renderCall(); toast(`Added ${name} to today's plan`);
+  const rows=[...document.querySelectorAll("#planCard .px")].filter(r=>r.querySelector(".nm") && r.querySelector(".nm").textContent.startsWith(name));
+  if(rows.length) rows[0].scrollIntoView({block:"center", behavior:"smooth"});
+}
+function removeAdd(name){
+  setDayAdds(form.date, dayAdds(form.date).filter(n=>n!==name));
+  const o=dayOrder()[form.date]; if(Array.isArray(o) && o.includes(name)){ prefs={...prefs, dayOrder:{...dayOrder(), [form.date]:o.filter(n=>n!==name)}}; store(KEYS.prefs,prefs); }
+  renderCall(); toast(`Removed ${name}`);
+}
 function openExtra(name){
   addOpen=false; liftDate=form.date; goLifts(); planCtx=null;
   const i=document.getElementById("exName"); i.value=name;
@@ -4221,6 +4245,7 @@ document.getElementById("importFile").addEventListener("change", async e=>{
       if(typeof d.prefs.eatBy==="string" && /^\d\d:\d\d$/.test(d.prefs.eatBy)) prefs.eatBy=d.prefs.eatBy;
       if(Array.isArray(d.prefs.meals)) prefs.meals=d.prefs.meals.filter(x=>typeof x==="string" && /^\d\d:\d\d$/.test(x)).slice(0,6);
       if(Array.isArray(d.prefs.offDays)) prefs.offDays=d.prefs.offDays.filter(x=>okDate(String(x))).slice(-120);
+      if(d.prefs.dayAdds && typeof d.prefs.dayAdds==="object"){ const o={}; Object.keys(d.prefs.dayAdds).filter(okDate).forEach(k=>{ const v=d.prefs.dayAdds[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); }); prefs.dayAdds=o; } else delete prefs.dayAdds;
       if(d.prefs.dayOrder && typeof d.prefs.dayOrder==="object"){ const o={}; Object.keys(d.prefs.dayOrder).filter(okDate).forEach(k=>{ const v=d.prefs.dayOrder[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,15); }); prefs.dayOrder=o; }
       if(d.prefs.dayPlan && typeof d.prefs.dayPlan==="object"){ const o={}; Object.keys(d.prefs.dayPlan).filter(okDate).forEach(k=>{ const v=d.prefs.dayPlan[k]; if(typeof v==="string") o[k]=v.slice(0,30); }); prefs.dayPlan=o; }
       const dl=d.prefs.deload; if(dl && typeof dl==="object"){ const o={}; if(Array.isArray(dl.starts)) o.starts=dl.starts.filter(x=>okDate(String(x))).slice(-100); if(dl.ends && typeof dl.ends==="object"){ o.ends={}; Object.keys(dl.ends).forEach(k=>{ if(okDate(k) && okDate(String(dl.ends[k]))) o.ends[k]=dl.ends[k]; }); } if(okDate(String(dl.snooze||""))) o.snooze=dl.snooze; prefs.deload=o; }
