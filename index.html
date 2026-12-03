@@ -846,7 +846,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.44.0";
+const APP_VERSION = "1.44.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3189,8 +3189,8 @@ const LIFETIME=[
   {icon:"🚀", name:"Liftoff", what:"the Space Shuttle at liftoff, fuel and all", lb:4500000, kg:2041000},
   {icon:"🗼", name:"Eiffel Tower", what:"the entire Eiffel Tower", lb:22267000, kg:10100000}
 ];
-function badgeDefs(){
-  const kg=U()==="kg", u=U();
+function badgeDefs(unit){
+  const u=unit||U(), kg=u==="kg";
   const tiers=(fam, icon, key, goals, name, desc)=>goals.map((g,i)=>({id:`${fam}${i}`, fam, tier:i, icon, key, goal:g, name:name(g,i), desc:desc(g,i)}));
   const plates = kg ? [60,100,140,180] : [135,225,315,405];
   const plateName=["One-plate","Two-plate","Three-plate","Four-plate","Five-plate"];
@@ -3217,15 +3217,25 @@ function checkBadges(){
   try{
     if(!profile) return;
     const st=badgeStats(), defs=badgeDefs(), today=localDate(new Date());
+    // Badges come from all-time data, so they only stop qualifying when a set is edited or
+    // deleted (usually a typo that was fixed). Take those back quietly. Sleep streaks are kept,
+    // since they can also drop when the learned sleep need changes.
+    // Weight badges count if they qualify in either unit, so switching lb/kg never takes one back.
+    const alt=badgeDefs(U()==="kg"?"lb":"kg"), f=U()==="kg"?2.20462:0.453592, WT=new Set(["gain","bench","squat","dead","vol"]);
+    const still=b=>{ if(st[b.key]>=b.goal) return true; if(!WT.has(b.key)) return false; const a=alt.find(x=>x.id===b.id); return !!a && st[b.key]*f>=a.goal-0.5; };
+    const gone=badgeState.init ? defs.filter(b=>badgeState.earned[b.id] && b.fam!=="sleep" && !still(b)) : [];
     const fresh=defs.filter(b=>st[b.key]>=b.goal && !badgeState.earned[b.id]);
-    if(!fresh.length && badgeState.init) return;
-    const earned={...badgeState.earned}; fresh.forEach(b=>earned[b.id]=today);
+    if(!fresh.length && !gone.length && badgeState.init) return;
+    const earned={...badgeState.earned}; gone.forEach(b=>delete earned[b.id]); fresh.forEach(b=>earned[b.id]=today);
     const first=!badgeState.init;
-    const seeded=[...new Set([...(badgeState.seeded||[]), ...(first?fresh.map(b=>b.id):[])])];
-    badgeState={earned, init:true, seeded}; store(KEYS.badges, badgeState);
-    if(!first && fresh.length){ badgeQueue.push(...fresh); if(document.getElementById("badgePop").classList.contains("hide") && !guideOpen()) nextBadgePop(); }
+    const taken=new Set([...(badgeState.taken||[]), ...gone.map(b=>b.id)]);
+    // A badge that was taken back and is earned again (e.g. Undo after a delete) returns without a pop-up.
+    const back=fresh.filter(b=>taken.has(b.id)), pop=first?[]:fresh.filter(b=>!taken.has(b.id));
+    const seeded=[...new Set([...(badgeState.seeded||[]).filter(k=>earned[k]), ...(first?fresh.map(b=>b.id):[]), ...back.map(b=>b.id)])];
+    badgeState={earned, init:true, seeded, taken:[...taken].filter(k=>!earned[k] || back.some(b=>b.id===k))}; store(KEYS.badges, badgeState);
+    if(pop.length){ badgeQueue.push(...pop); if(document.getElementById("badgePop").classList.contains("hide") && !guideOpen()) nextBadgePop(); }
     if(view==="hist") renderBadges();
-    if(!first && fresh.length && view==="lifts") renderWinsCard("winsLifts", liftDate);
+    if(pop.length && view==="lifts") renderWinsCard("winsLifts", liftDate);
   }catch(_){}
 }
 function nextBadgePop(){
@@ -4201,7 +4211,7 @@ document.getElementById("importFile").addEventListener("change", async e=>{
     if(!store(KEYS.logs,L) || !store(KEYS.lifts,X) || !store(KEYS.fb,FB) || !store(KEYS.sess,SS)) return;
     logs=L; lifts=X; feedback=FB; sessT=SS; syncTimerBar();
     { const C={}; if(d.cardio && typeof d.cardio==="object") Object.keys(d.cardio).filter(okDate).forEach(k=>{ const a=(Array.isArray(d.cardio[k])?d.cardio[k]:[]).filter(e=>e && typeof e.min==="number" && e.min>0).slice(0,30).map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), k:CARDIO.some(c=>c.k===e.k)?e.k:"other", min:Math.min(600,Math.round(e.min)), int:CINT.some(x=>x[0]===e.int)?e.int:"mod", t:Number(e.t)||0}; if(Number(e.dist)>0) o.dist=Math.round(Number(e.dist)*100)/100; if(typeof e.other==="string") o.other=e.other.slice(0,40); ["spd","inc","lvl"].forEach(x=>{ const v=Number(e[x]); if(v>0 && v<=40) o[x]=v; }); if(typeof e.split==="string" && e.split.length<=40) o.split=e.split; return o; }); if(a.length) C[k]=a; }); if(store(KEYS.cardio,C)) cardio=C; }
-    { const B={earned:{}, init:false}; if(d.badges && d.badges.earned && typeof d.badges.earned==="object") Object.keys(d.badges.earned).slice(0,200).forEach(k=>{ const v=d.badges.earned[k]; if(/^[a-z]+\d+$/.test(k) && okDate(String(v))) B.earned[k]=v; }); if(d.badges && Array.isArray(d.badges.seeded)) B.seeded=d.badges.seeded.filter(k=>typeof k==="string" && B.earned[k]); badgeState=B; store(KEYS.badges,B); }
+    { const B={earned:{}, init:false}; if(d.badges && d.badges.earned && typeof d.badges.earned==="object") Object.keys(d.badges.earned).slice(0,200).forEach(k=>{ const v=d.badges.earned[k]; if(/^[a-z]+\d+$/.test(k) && okDate(String(v))) B.earned[k]=v; }); if(d.badges && Array.isArray(d.badges.seeded)) B.seeded=d.badges.seeded.filter(k=>typeof k==="string" && B.earned[k]); if(d.badges && Array.isArray(d.badges.taken)) B.taken=d.badges.taken.filter(k=>typeof k==="string" && /^[a-z]+\d+$/.test(k)).slice(0,200); badgeState=B; store(KEYS.badges,B); }
     if(P){ profile=P; store(KEYS.profile,profile); }
     checkBadges();   // badges already earned in restored data are added quietly
     maybeGuide(true);
