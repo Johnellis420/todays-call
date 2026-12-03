@@ -94,7 +94,9 @@ def finish_setup(pg, focus=None):
     pg.wait_for_selector("#viewToday:not(.hide)")
 
 
-def check_in(pg, sleep_q=4, sore=2, energy=4):
+def check_in(pg, sleep_q=4, sore=2, energy=4, sleep_pick=4):
+    """sleep_pick: which quick-pick chip (1-6); the 4th is the person's usual sleep need."""
+    pg.click(f"#sleepPicks button:nth-child({sleep_pick})")
     for key, v in (("sleepQ", sleep_q), ("sore", sore), ("energy", energy)):
         pg.click(f'.seg[data-key="{key}"] button:nth-child({v})')
     pg.click("#saveBtn")

@@ -51,6 +51,8 @@
   input[type=date]::-webkit-calendar-picker-indicator{opacity:.75;filter:invert(.8)}
   .stepper{display:flex;align-items:center;gap:8px}
   .stepper button{width:52px;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 22px Inter;cursor:pointer}
+  .sleepPicks{margin-top:10px;display:flex;gap:6px;flex-wrap:nowrap}
+  .sleepPicks button{flex:1;min-width:0;min-height:44px;padding:0}
   .stepper .val{flex:1;text-align:center;font-family:"Barlow Condensed";font-size:34px;font-weight:700}
   .stepper .val small{font-size:16px;color:var(--muted);font-weight:600;margin-left:2px}
   .seg{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
@@ -507,9 +509,10 @@
       <label class="l">Sleep last night</label>
       <div class="stepper">
         <button aria-label="less sleep" onclick="bumpSleep(-0.5)">−</button>
-        <div class="val"><span id="sleepVal">7.0</span><small>hrs</small></div>
+        <div class="val"><span id="sleepVal">–</span><small>hrs</small></div>
         <button aria-label="more sleep" onclick="bumpSleep(0.5)">+</button>
       </div>
+      <div class="chips sleepPicks" id="sleepPicks" role="group" aria-label="Quick pick hours slept"></div>
     </div>
     <div class="field">
       <label class="l">Sleep quality</label>
@@ -804,6 +807,7 @@
     </div>
     <input type="file" id="importFile" accept="application/json,.json" class="hide">
     <div class="hint" id="backupInfo"></div>
+    <div id="undoRestoreBox"></div>
   </div>
   <div class="card" id="installCard">
     <label class="l">Put it on your home screen</label>
@@ -842,11 +846,17 @@
   <div class="bdesc">(This will randomize the order of today's workouts)</div>
   <div class="frkb"><button type="button" class="btn" id="frkGo" onclick="getFreaky()">Let's get freaky 😈</button><button type="button" class="btn ghost" onclick="closeFreaky()">Nah</button></div>
 </div></div>
+<div class="bpop hide" id="rsPop" role="dialog" aria-modal="true" aria-labelledby="rsT" onclick="if(event.target===this) closeRestore()"><div class="bcard">
+  <div style="font-size:44px;line-height:1">💾</div>
+  <div class="bname" id="rsT" style="margin-top:8px">Replace your data with this backup?</div>
+  <div class="bdesc" id="rsBody" style="text-align:left"></div>
+  <div class="frkb"><button type="button" class="btn" id="rsGo" onclick="confirmRestore()">Restore backup</button><button type="button" class="btn ghost" onclick="closeRestore()">Cancel</button></div>
+</div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
-const APP_VERSION = "1.45.1";
+const APP_VERSION = "1.46.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1032,10 +1042,11 @@ function shift(ds,n){ const [y,m,d]=ds.split("-").map(Number); const t=new Date(
 function nice(ds){ const [y,m,d]=ds.split("-").map(Number); return new Date(y,m-1,d).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric"}); }
 const esc = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const jsq = s => esc(String(s).replace(/\\/g,"\\\\").replace(/'/g,"\\'"));
-function blankForm(date){ return {date, sleepH:7, sleepQ:null, sore:null, energy:null, kcal:"", work:null, cyc:null, did:null, bw:null}; }
+// Sleep starts blank: an untouched default would be logged as real sleep and skew the learned need.
+function blankForm(date){ return {date, sleepH:null, sleepQ:null, sore:null, energy:null, kcal:"", work:null, cyc:null, did:null, bw:null}; }
 function fromLog(date){
   const e = logs[date]; if(!e) return blankForm(date);
-  return {date, sleepH:e.sleepH ?? 7, sleepQ:e.sleepQ ?? null, sore:e.sore ?? null, energy:e.energy ?? null,
+  return {date, sleepH:typeof e.sleepH==="number" ? e.sleepH : null, sleepQ:e.sleepQ ?? null, sore:e.sore ?? null, energy:e.energy ?? null,
           kcal: e.kcal ?? "", work:e.work ?? null, cyc:e.cyc ?? null, did:e.did ?? null, bw: typeof e.bw==="number" ? e.bw : null};
 }
 form = blankForm(localDate(new Date()));
@@ -1159,7 +1170,7 @@ function relScore(x, b, invert){
   return 0.5*abs + 0.5*rel;
 }
 function assess(f){
-  if(f.sleepQ==null || f.sore==null || f.energy==null) return null;
+  if(typeof f.sleepH!=="number" || f.sleepQ==null || f.sore==null || f.energy==null) return null;
   const why=[]; let s=0;
   const h=f.sleepH, P=personal(f.date);
   const sp = sleepPts(h, P.need);
@@ -1239,7 +1250,9 @@ function renderCall(){
 
 function renderForm(){
   document.getElementById("date").value=form.date;
-  document.getElementById("sleepVal").textContent=form.sleepH.toFixed(1);
+  document.getElementById("sleepVal").textContent = typeof form.sleepH==="number" ? form.sleepH.toFixed(1) : "–";
+  { const c=sleepStart(), picks=[c-1.5,c-1,c-0.5,c,c+0.5,c+1].filter(h=>h>=0);
+    document.getElementById("sleepPicks").innerHTML=picks.map(h=>`<button type="button" class="${form.sleepH===h?"on":""}" aria-pressed="${form.sleepH===h}" onclick="pickSleep(${h})">${h.toFixed(1)}</button>`).join(""); }
   document.getElementById("kcal").value=form.kcal;
   document.getElementById("bwIn").value = form.bw>0 ? form.bw : "";
   document.querySelectorAll(".seg").forEach(seg=>{
@@ -1389,13 +1402,19 @@ function buildSegs(){
     });
   });
 }
-function bumpSleep(d){ form.sleepH=Math.max(0,Math.min(14,Math.round((form.sleepH+d)*2)/2)); dirty=true; renderForm(); }
+function bumpSleep(d){
+  // From blank, the first tap starts at your usual sleep need and moves from there.
+  const base = typeof form.sleepH==="number" ? form.sleepH : sleepStart();
+  form.sleepH=Math.max(0,Math.min(14,Math.round((base+d)*2)/2)); dirty=true; renderForm();
+}
+function sleepStart(){ return Math.round((profile ? personal(form.date).need : DEFAULT_NEED)*2)/2; }
+function pickSleep(h){ form.sleepH=h; dirty=true; renderForm(); }
 document.getElementById("date").addEventListener("change",e=>{ if(!e.target.value) return; showAnyway=false; openSwap=-1; form=fromLog(e.target.value); dirty=false; cancelDelete(); renderForm(); });
 document.getElementById("kcal").addEventListener("input",e=>{ const v=e.target.value.trim(); form.kcal = v===""? "" : Math.max(0,Math.round(Number(v))||0); dirty=true; });
 
 function docBody(f){
   const a=assess(f);
-  const body={date:f.date, sleepH:f.sleepH, sleepQ:f.sleepQ, sore:f.sore, energy:f.energy, did:f.did ?? null, updatedAt:new Date().toISOString()};
+  const body={date:f.date, sleepH:typeof f.sleepH==="number" ? f.sleepH : undefined, sleepQ:f.sleepQ, sore:f.sore, energy:f.energy, did:f.did ?? null, updatedAt:new Date().toISOString()};
   if(f.kcal!=="") body.kcal=f.kcal;
   if(f.work!=null) body.work=f.work;
   if(f.bw>0) body.bw=Math.round(f.bw*10)/10;
@@ -1415,7 +1434,8 @@ function syncBwProfile(){
   if(profile.bw!==a){ profile.bw=a; store(KEYS.profile,profile); syncFuelInputs(); }
 }
 function save(){
-  if(!assess(form)){ if(form.bw>0){ write(form, "Weigh-in saved"); return; } toast("Rate sleep quality, soreness and energy first"); return; }
+  if(!assess(form)){ if(form.bw>0){ write(form, "Weigh-in saved"); return; }
+    toast(typeof form.sleepH!=="number" ? "Enter how long you slept first" : "Rate sleep quality, soreness and energy first"); return; }
   write(form, "Check-in saved");
 }
 function setDid(s){
@@ -4132,6 +4152,9 @@ function renderSettings(){
   const lb=load(KEYS.backup,null);
   const n=Object.keys(logs).length, m=Object.keys(lifts).length;
   document.getElementById("backupInfo").textContent = `${n} check-in${n===1?"":"s"} and ${m} lifting day${m===1?"":"s"} on this phone. ` + (lb ? `Last backup: ${nice(lb.slice(0,10))}.` : "No backup saved yet.");
+  { let snap=null; try{ snap=JSON.parse(localStorage.getItem(SAFETY_KEY)); }catch(_){}
+    if(snap && snap.at && Date.now()-snap.at>14*864e5){ try{ localStorage.removeItem(SAFETY_KEY); }catch(_){} snap=null; }   // safety copies last 14 days
+    document.getElementById("undoRestoreBox").innerHTML = snap && snap.at ? `<button type="button" class="linkbtn" style="margin-top:8px" onclick="undoRestore()">↩ Undo last restore (${esc(new Date(snap.at).toLocaleDateString(undefined,{month:"short",day:"numeric"}))}): put back what was here before</button>` : ""; }
   renderInstall();
   document.getElementById("verInfo").textContent = "Today's Call v"+APP_VERSION;
 }
@@ -4151,6 +4174,12 @@ function changeUnits(v){
   lifts=next;
   { const L={...logs}; let ch=false; Object.keys(L).forEach(d=>{ if(typeof L[d].bw==="number"){ L[d]={...L[d], bw:Math.round(L[d].bw*f*10)/10}; ch=true; } }); if(ch && store(KEYS.logs,L)){ logs=L; form=fromLog(form.date); } }
   if(Number(profile.bw)>0) profile.bw=Math.round(Number(profile.bw)*f*10)/10;
+  // Cardio distance (mi ↔ km) and treadmill speed (mph ↔ km/h) follow the units too.
+  { const g = v==="kg" ? 1.609344 : 1/1.609344, C={}; let ch=false;
+    Object.keys(cardio||{}).forEach(d=>{ C[d]=(cardio[d]||[]).map(c=>{ const o={...c};
+      if(typeof o.dist==="number"){ o.dist=Math.round(o.dist*g*100)/100; ch=true; }
+      if(typeof o.spd==="number"){ o.spd=Math.round(o.spd*g*10)/10; ch=true; } return o; }); });
+    if(ch && store(KEYS.cardio, C)) cardio=C; }
   if(profile.maxes){ const M={}; Object.keys(profile.maxes).forEach(k=>M[k]={...profile.maxes[k], w:rnd(profile.maxes[k].w)}); profile.maxes=M; }
   profile.units=v; store(KEYS.profile,profile);
   applyUnits(); syncFuelInputs(); renderSettings(); toast("Switched to "+v);
@@ -4225,14 +4254,65 @@ function downloadBlob(text, name, done){
   const a=document.createElement("a"); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),4000); done(); toast("Backup downloaded");
 }
+/* restore: check the file, show what will change, keep a safety copy, then apply (with Undo) */
+let pendingRestore=null;
+const SAFETY_KEY="tc.safety";
 document.getElementById("importFile").addEventListener("change", async e=>{
   const f=e.target.files && e.target.files[0]; e.target.value="";
   if(!f) return;
+  let d;
+  try{ d=JSON.parse(await f.text()); }catch(_){ d=null; }
+  if(!d || d.app!=="todays-call" || !d.logs || typeof d.logs!=="object" || !d.lifts || typeof d.lifts!=="object"){ toast("That file isn't a Today's Call backup"); return; }
+  const okDate=k=>/^\d{4}-\d{2}-\d{2}$/.test(k);
+  const days=o=>Object.keys(o||{}).filter(okDate).sort();
+  const bL=days(d.logs), bX=days(d.lifts), nL=days(logs), nX=days(lifts);
+  if(!nL.length && !nX.length){ applyBackup(d); return; }       // nothing here to lose
+  const last=a=>a.length?nice(a[a.length-1]):"none", when=d.exportedAt && !isNaN(Date.parse(d.exportedAt)) ? new Date(d.exportedAt).toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"}) : "an unknown date";
+  const bSet=new Set([...bL,...bX]), lost=[...new Set([...nL,...nX])].filter(k=>!bSet.has(k));
+  document.getElementById("rsBody").innerHTML=`<p><b>Backup from ${esc(when)}:</b> ${bL.length} check-ins, ${bX.length} lifting days (latest ${last([...bL,...bX].sort())}).</p>
+    <p><b>On this phone now:</b> ${nL.length} check-ins, ${nX.length} lifting days (latest ${last([...nL,...nX].sort())}).</p>
+    ${lost.length?`<p style="color:var(--accent)"><b>${lost.length} day${lost.length===1?"":"s"} on this phone ${lost.length===1?"isn't":"aren't"} in the backup</b> and would be replaced (newest: ${nice(lost[lost.length-1])}).</p>`:""}
+    <p class="muted">A safety copy of what's here now is kept, so you can undo this.</p>`;
+  pendingRestore=d;
+  document.getElementById("rsPop").classList.remove("hide"); document.getElementById("rsGo").focus();
+});
+function closeRestore(){ pendingRestore=null; document.getElementById("rsPop").classList.add("hide"); }
+function confirmRestore(){ const d=pendingRestore; closeRestore(); if(d) applyBackup(d); }
+function snapshotAll(){
+  const data={}; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k && k.startsWith("tc.") && k!==SAFETY_KEY) data[k]=localStorage.getItem(k); }
+  return {at:Date.now(), data};
+}
+function putSnapshot(snap){
+  Object.keys(localStorage).filter(k=>k.startsWith("tc.") && k!==SAFETY_KEY && !(k in snap.data)).forEach(k=>localStorage.removeItem(k));
+  Object.keys(snap.data).forEach(k=>localStorage.setItem(k, snap.data[k]));
+}
+function undoRestore(){
+  let snap=null; try{ snap=JSON.parse(localStorage.getItem(SAFETY_KEY)); }catch(_){}
+  if(!snap || !snap.data){ toast("Nothing to undo"); return; }
+  try{ putSnapshot(snap); localStorage.removeItem(SAFETY_KEY); }catch(_){ toast("Couldn't undo. Storage is full."); return; }
+  location.reload();
+}
+function applyBackup(d){
+  const okDate=k=>/^\d{4}-\d{2}-\d{2}$/.test(k);
+  const snap=snapshotAll(), hadData=Object.keys(logs).length+Object.keys(lifts).length>0;
+  if(hadData){ try{ localStorage.setItem(SAFETY_KEY, JSON.stringify(snap)); }catch(_){ toast("Not enough space to keep a safety copy. Save a backup of this phone first."); return; } }
   try{
-    const d=JSON.parse(await f.text());
-    if(!d || d.app!=="todays-call" || typeof d.logs!=="object" || typeof d.lifts!=="object") throw 0;
-    const okDate=k=>/^\d{4}-\d{2}-\d{2}$/.test(k);
-    const L={}; Object.keys(d.logs||{}).filter(okDate).forEach(k=>{ if(d.logs[k] && typeof d.logs[k]==="object"){ L[k]={...d.logs[k]}; if(!(typeof L[k].bw==="number" && L[k].bw>0 && L[k].bw<1000)) delete L[k].bw; } });
+    // check-in fields are type-checked so a bad file can't break the app
+    const int15=v=>Number.isInteger(v)&&v>=1&&v<=5?v:null;
+    const L={}; Object.keys(d.logs||{}).filter(okDate).forEach(k=>{ const e=d.logs[k]; if(!e || typeof e!=="object") return;
+      const o={date:k};
+      if(typeof e.sleepH==="number" && e.sleepH>=0 && e.sleepH<=24) o.sleepH=Math.round(e.sleepH*4)/4;
+      o.sleepQ=int15(e.sleepQ); o.sore=int15(e.sore); o.energy=int15(e.energy);
+      if(typeof e.bw==="number" && e.bw>0 && e.bw<1000) o.bw=e.bw;
+      if(typeof e.score==="number" && isFinite(e.score)) o.score=Math.max(0,Math.min(100,Math.round(e.score)));
+      if(["rest","hyper","comp"].includes(e.call)) o.call=e.call;
+      if(typeof e.split==="string") o.split=e.split.slice(0,40);
+      o.did = typeof e.did==="string" ? e.did.slice(0,40) : null;
+      if(Number.isInteger(e.work) && e.work>=1 && e.work<=5) o.work=e.work;
+      if(Number.isInteger(e.cyc) && e.cyc>=1 && e.cyc<=5) o.cyc=e.cyc;
+      if(typeof e.kcal==="number" && e.kcal>=0 && e.kcal<20000) o.kcal=Math.round(e.kcal);
+      if(typeof e.updatedAt==="string") o.updatedAt=e.updatedAt.slice(0,40);
+      L[k]=o; });
     const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length) X[k]={split:(v&&v.split)||null, entries:es}; });
     const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
@@ -4259,14 +4339,19 @@ document.getElementById("importFile").addEventListener("change", async e=>{
       const dl=d.prefs.deload; if(dl && typeof dl==="object"){ const o={}; if(Array.isArray(dl.starts)) o.starts=dl.starts.filter(x=>okDate(String(x))).slice(-100); if(dl.ends && typeof dl.ends==="object"){ o.ends={}; Object.keys(dl.ends).forEach(k=>{ if(okDate(k) && okDate(String(dl.ends[k]))) o.ends[k]=dl.ends[k]; }); } if(okDate(String(dl.snooze||""))) o.snooze=dl.snooze; prefs.deload=o; }
       store(KEYS.prefs,prefs); }
     draft=null; applyUnits(); syncFuelInputs(); form=fromLog(form.date);
-    { const nl=Object.keys(L).length, nx=Object.keys(X).length; toast(`Restored ${nl} check-in${nl===1?"":"s"} and ${nx} lifting day${nx===1?"":"s"}`); }
     showView(profile?"today":"setup");
-  }catch(_){ toast("That file isn't a Today's Call backup"); }
-});
+    { const nl=Object.keys(L).length, nx=Object.keys(X).length, msg=`Restored ${nl} check-in${nl===1?"":"s"} and ${nx} lifting day${nx===1?"":"s"}`;
+      if(hadData) toastAction(msg, "Undo", undoRestore); else toast(msg); }
+  }catch(err){
+    // something in the file broke the restore: put everything back the way it was
+    try{ putSnapshot(snap); localStorage.removeItem(SAFETY_KEY); }catch(_){}
+    toast("That backup couldn't be restored. Nothing was changed."); setTimeout(()=>location.reload(), 1500);
+  }
+}
 function askReset(){ document.getElementById("confirmReset").classList.add("show"); }
 function doReset(){
   badgeState={earned:{}, init:false}; badgeQueue=[];
-  [...Object.values(KEYS),"tc.swaps"].forEach(k=>{ try{ localStorage.removeItem(k); }catch(_){} }); daySwaps={};
+  [...Object.values(KEYS),"tc.swaps",SAFETY_KEY].forEach(k=>{ try{ localStorage.removeItem(k); }catch(_){} }); daySwaps={};
   profile=null; logs={}; lifts={}; feedback={}; sessT={}; cardio={}; syncTimerBar(); prefs={liftTime:"17:30", dur:75}; draft=null; form=blankForm(localDate(new Date()));
   document.getElementById("confirmReset").classList.remove("show");
   showView("setup"); toast("All data erased");
@@ -4348,11 +4433,24 @@ window.addEventListener("storage", e=>{
   showView(profile ? view : "setup");
 });
 // a new day while the app sits open
-document.addEventListener("visibilitychange", ()=>{
-  if(document.visibilityState!=="visible") return;
-  const t=localDate(new Date());
-  if(!dirty && form.date<t && !logs[form.date]){ form=fromLog(t); liftDate=t; if(view==="today") renderForm(); }
-});
+// New day while the app stayed open (or was resumed, not reloaded): whatever was showing "today"
+// moves to the new today. A past date the person picked on purpose stays put.
+let knownToday=localDate(new Date());
+function checkRollover(){
+  const t=localDate(new Date()); if(t===knownToday) return false;
+  const was=knownToday; knownToday=t;
+  if(form.date===was || (form.date<t && !logs[form.date] && !dirty)){
+    if(dirty && form.date===was) toast("New day. Your unsaved check-in for yesterday was kept in the form.");
+    else { form=fromLog(t); dirty=false; }
+  }
+  if(liftDate===was){ liftDate=t; planCtx=null; editId=null; }
+  if(profile) showView(view);
+  return true;
+}
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible") checkRollover(); });
+window.addEventListener("focus", checkRollover);
+window.addEventListener("pageshow", checkRollover);
+setInterval(checkRollover, 60000);
 
 /* service worker + update prompt */
 if("serviceWorker" in navigator && (location.protocol==="https:" || location.hostname==="localhost")){
