@@ -1,0 +1,17 @@
+Copyright (c) 2026 John Ellis. All rights reserved.
+
+The source code of Today's Call is published here so people can see how the
+app works. Publishing it does not grant a license. You may not copy, modify,
+distribute, sublicense, sell, or publish this software or any substantial
+portion of it, in whole or in part, including in app stores, without prior
+written permission from the copyright holder.
+
+You're welcome to use the app itself for free at
+https://johnellis420.github.io/todays-call/
+
+Third-party components keep their own licenses:
+- Fonts in fonts/ (Inter, Barlow Condensed) are under the SIL Open Font
+  License 1.1; see fonts/LICENSE-Inter.txt and fonts/LICENSE-BarlowCondensed.txt.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. Today's Call
+gives general fitness guidance, not medical advice.

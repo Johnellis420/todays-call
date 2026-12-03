@@ -314,10 +314,10 @@
   .tbtns{display:flex;gap:8px}
   .tbtns .btn{margin:0}
   .btn.go{background:var(--ok);color:var(--on-ok)}
-  .rest{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
-  .rest button{height:52px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 16px var(--ui);cursor:pointer}
-  .rest button.rec{border-color:var(--accent-ink)}
-  .rest button small{display:block;font:500 10px var(--ui);color:var(--accent-ink);margin-top:2px}
+  .rtimes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .rtimes button{height:52px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 16px var(--ui);cursor:pointer}
+  .rtimes button.rec{border-color:var(--accent-ink)}
+  .rtimes button small{display:block;font:500 10px var(--ui);color:var(--accent-ink);margin-top:2px}
   .rclock{text-align:center;font-family:var(--num);font-size:56px;font-weight:700;margin-top:10px;min-height:0}
   .rclock.done{color:var(--ok-ink)}
   .rclock button{display:block;margin:4px auto 0;background:none;border:0;color:var(--muted);font:600 13px var(--ui);cursor:pointer}
@@ -691,7 +691,7 @@
   </div>
   <div class="card">
     <label class="l">Rest timer</label>
-    <div class="rest" id="restBtns"></div>
+    <div class="rtimes" id="restBtns"></div>
     <div class="rclock" id="rClock"></div>
     <label class="tog"><input type="checkbox" id="autoRest" onchange="setAutoRest(this.checked)"> Start the rest timer by itself when I log a set</label>
   </div>
@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.48.0";
+const APP_VERSION = "1.48.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};

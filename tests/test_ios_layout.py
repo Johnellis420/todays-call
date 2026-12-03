@@ -75,3 +75,15 @@ def test_main_controls_are_at_least_44pt(page):
         const r = b.getBoundingClientRect(); if (r.width && r.height < 43.5) out.push((b.id || b.textContent.trim().slice(0, 12)) + ':' + Math.round(r.height)); });
       return out; })()""")
     assert small == []
+
+
+def test_rest_day_card_is_one_column(page):
+    """The rest-timer buttons used a .rest grid style that also caught the Rest day card."""
+    finish_setup(page)
+    page.evaluate("""(() => { for (let i = 1; i <= 6; i++) { const d = shift(form.date, -i);
+      lifts[d] = {split: profile.split[i % profile.split.length].name, entries: [{id: 'r' + i, name: 'Leg Press', w: 300, r: 10, s: 3}]}; }
+      store(KEYS.lifts, lifts); })()""")
+    check_in(page)
+    assert "rest" in page.get_attribute("#callCard", "class")
+    disp = page.evaluate("getComputedStyle(document.getElementById('callCard')).display")
+    assert disp == "block", disp
