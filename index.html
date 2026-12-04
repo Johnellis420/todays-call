@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.49.0";
+const APP_VERSION = "1.49.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2306,8 +2306,18 @@ function buildPlan(date, split, call){
     if(cap && cap[orig]!=null){ hs=Math.min(hs||3, cap[orig]); if(ts) ts=Math.min(ts, cap[orig]); }
     const rx=rxFor(call, idx, hs, (p.mine||p.routine) ? name : null), st=recentStats(name, date);
     let w=null, w2=null, txt, bw=false, rel=null;
-    let prog = p.mine && call!=="comp" && st && name===orig ? progression(st.last.top, fb && fb.feel) : null;
-    if(prog && isAssisted(name)) prog=assistProg(st.last.top, fb && fb.feel);
+    // Volume days progress from your last VOLUME session of this lift, not a heavy one. If the last time was heavy
+    // (or you've only done it heavy), go by your estimated max at volume reps instead of adding a rep to a heavy set,
+    // so a 410×6 leg press becomes ~345×11, not 410×7. Heavy and volume work progress separately (like DUP plans).
+    let prog=null, heavyRef=null;
+    if(p.mine && call!=="comp" && st && name===orig){
+      const ss=sessions(name).filter(s=>s.date<date && !deloadOn(s.date)), lastS=ss[ss.length-1]||st.last;
+      const vol=[...ss].reverse().find(s=>!(s.top.w>0 && s.top.r<8));
+      const low = x => x.top.w>0 && x.top.r<8 && !isAssisted(name);
+      const ref = !low(lastS) ? lastS : (vol && dayDiff(vol.date,date)<=42 ? vol : null);
+      if(ref){ prog = isAssisted(name) ? assistProg(ref.top, fb && fb.feel) : progression(ref.top, fb && fb.feel); if(ref!==lastS) prog.note+=` (from your last volume day, ${nice(ref.date)})`; }
+      else heavyRef=lastS.top;
+    }
     if(prog && dl){ const t=st.last.top; prog={w:t.w, reps:t.r, note: t.w>0 ? `Deload: same ${wDisp(name,t.w)}, fewer sets. Leave 3+ reps in the tank.` : "Deload: fewer sets, leave 3+ reps in the tank."}; }
     if(prog){
       w=prog.w; rx.reps=prog.reps;
@@ -2321,6 +2331,7 @@ function buildPlan(date, split, call){
       if(rx.kind==="top"){ w2=roundW(w*0.88); txt=`Top set 1×5 @ <b>${wDisp(name,w)}</b>, then ${rx.back}×6–8 @ <b>${wDisp(name,w2)}</b>`;
         txt+=`<div class="ls">Warm up first: ${warmRamp(name,w)}</div>`; }
       else txt=`${rx.label} @ <b>${wDisp(name,w)}</b>`;
+      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">Last time was heavy (${fmtW(heavyRef.w)}×${heavyRef.r}). Volume day: lighter weight, more reps.</div>`;
     } else if(st && st.e1===0){
       bw=true; const r=Math.max(3, st.maxReps-rx.rir);
       txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight (add weight if that's easy)`;
