@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.48.1";
+const APP_VERSION = "1.49.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2260,14 +2260,44 @@ function orderAdjust(items, date){
     done.push({name:it.name, sets});
   });
 }
+// Fill gaps: if a muscle this day trains has been left out this week, add an exercise for it, so everything gets hit
+// instead of repeating the same routine. "Left out" = under 5 hard sets in the 7 days before today (about half the
+// ~10 a week most research uses as a floor for growth; Schoenfeld et al. 2017, Pelland et al. 2024), and nothing
+// planned for it today, and no day in the next 2 that focuses on it. Back and shoulder regions count too (lats, upper
+// back, side and rear delts). Up to 2 adds (1 on heavy days), big muscles first. Skipped on deloads, ab/cardio days,
+// in your first week of logging, and when you asked for fewer exercises.
+const GAP_RANK={quads:1,hams:1,glutes:1,chest:1,back:1,shoulders:1,biceps:2,triceps:2,calves:3,adductors:3,abs:3};
+function dayMus(split){ const m=new Set(splitMuscles(split)); [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k))); return m; }
+function gapFill(split, date, call, names, pool, fb){
+  if(isLightDay(split) || deloadOn(date) || (fb && (fb.vol==="lessEx"||fb.vol==="less"))) return [];
+  const first=Object.keys(lifts).filter(d=>liftEntries(d).length).sort()[0]; if(!first || dayDiff(first,date)<6) return [];
+  const prev=shift(date,-1), W=weekVol(prev), S=weekSub(prev), cover=dayMus(split);
+  const planned=k=>names.reduce((a,n)=>a+(musclesOf(n)[k]>=1?1:0),0);
+  let soon=new Set(); try{ weekPlan(date).days.slice(1,3).filter(x=>x.train && x.split).forEach(x=>splitMuscles(x.split).forEach(k=>soon.add(k))); }catch(_){}
+  const cands=[];
+  [...cover].forEach(k=>{ if(W[k]<5 && !planned(k) && !soon.has(k)) cands.push({mus:k, rank:GAP_RANK[k]||3, cur:W[k], why:`${MUS_LABEL[k]} ${k==="back"||k==="chest"?"has":"have"} had ${fmtSub(W[k])} set${Math.round(W[k])===1?"":"s"} in the last 7 days`}); });
+  const subWhy={lats:"lats",upper:"upper back",side:"side delts",rear:"rear delts"};
+  if(cover.has("back") && W.back>=4){ [["lats",S.lats],["upper",S.upper]].forEach(([sb,v])=>{ if(v<0.25*W.back && !names.some(n=>((subFrac(n).back||{})[sb]||0)>=0.5)) cands.push({mus:"back", sub:sb, rank:2, cur:v, why:`your ${subWhy[sb]} got ${fmtSub(v)} of ${fmtSub(W.back)} back sets this week`}); }); }
+  if(cover.has("shoulders") && W.shoulders>=4){ [["side",S.side,0.25,6],["rear",S.rear,0.15,4]].forEach(([sb,v,f,cap])=>{ if(v<f*W.shoulders && v<cap && !names.some(n=>((subFrac(n).shoulders||{})[sb]||0)>=0.5)) cands.push({mus:"shoulders", sub:sb, rank:2, cur:v, why:`your ${subWhy[sb]} got ${fmtSub(v)} direct sets this week`}); }); }
+  const out=[], have=[...names];
+  cands.sort((a,b)=>a.rank-b.rank || a.cur-b.cur).forEach(c=>{
+    if(out.length>=(call==="comp"?1:2) || out.some(o=>o.mus===c.mus)) return;
+    const ex=exForMuscle(c.mus, have, pool, c.sub); if(!ex) return;
+    have.push(ex); out.push({...c, name:ex});
+  });
+  return out;
+}
 function buildPlan(date, split, call){
   const p=planList(split, call, date), dl=deloadOf(date);
   if(dl){ p.fbKeep=p.fb; p.fb=null; if(p.added){ p.names=p.names.filter(n=>n!==p.added); p.added=null; } }
   const fb=p.fb, N=p.names.length, half=Math.ceil(N/2);
+  const gaps=gapFill(split, date, call, p.names.map(n=>resolveName(n,date,p.mine)), [...(p.pool||[])], fb), gapWhy={};
+  if(gaps.length){ gaps.forEach(g=>gapWhy[g.name]=g.why); p.names=[...p.names, ...gaps.map(g=>g.name)]; }
   const mk=(names, cap)=>names.map((orig,idx)=>{
     const name=resolveName(orig, date, p.mine);
     let ts = p.mine ? typicalSets(name, date) : null;
     if(p.added && orig===p.added && !ts) ts=3;
+    if(gapWhy[orig] && !ts) ts = call==="comp" ? 2 : 3;
     const picked = fb && (fb.which||[]).length ? fb.which.some(w=>sameEx(w,orig)||sameEx(w,name)) : null;   // your picks, or the app's default
     if(ts && fb && call!=="comp"){ if(fb.vol==="more" && (picked===null ? idx<half : picked)) ts=Math.min(8,ts+1); if(fb.vol==="less" && (picked===null ? idx>=N-half : picked)) ts=Math.max(2,ts-1); }
     let hs = ts && call==="comp" ? Math.min(ts,3) : ts;
@@ -2306,6 +2336,7 @@ function buildPlan(date, split, call){
     }
     if(w>0 && barKind(name) && barKind(name)!=="fixed") txt+=`<div class="ls">Includes the bar (${barKind(name)==="ez" ? (U()==="kg"?"EZ bar ~10 kg":"EZ bar ~25 lb") : (U()==="kg"?"20 kg":"45 lb")})</div>`;
     if(p.added && orig===p.added) txt+=`<div class="ls" style="color:var(--ok-ink)">Added from your feedback</div>`;
+    if(gapWhy[orig]) txt+=`<div class="ls" style="color:var(--ok-ink)">Added to fill a gap: ${esc(gapWhy[orig])}.</div>`;
     return {name, orig, rx, w, w2, bw, txt, st};
   });
   let names=p.names, items=mk(names, null), fit=null, capOut=null;
@@ -2331,7 +2362,7 @@ function buildPlan(date, split, call){
     const before=items.map(it=>it.orig).join("|"); items=items.map((it,k)=>[it,k]).sort((x,y)=>pos(x[0].orig)-pos(y[0].orig) || x[1]-y[1]).map(x=>x[0]);
     names=items.map(it=>it.orig); ordered = before!==names.join("|"); }
   if(!dl) orderAdjust(items, date);
-  return {...p, names, items, split, call, deload:dl, fit, ordered, fbNote: fbNote(fb, call, N, half, p.added)};
+  return {...p, names, items, split, call, deload:dl, fit, ordered, gaps, fbNote: fbNote(fb, call, N, half, p.added)};
 }
 /* ================= workout timer ================= */
 const MAX_SESSION = 4*3600e3;
@@ -2634,6 +2665,7 @@ function renderMuscleCard(){
         <div class="bar"><span class="zone" style="left:${pct(10)}%;width:${pct(20)-pct(10)}%"></span><i style="width:${pct(R.cur[k])}%"></i>${u!=null?`<u style="left:${pct(u)}%" title="your usual"></u>`:""}</div><b>${fmt(R.cur[k])}</b></div>${subLine(k)}`; }).join("")}
     ${gaps.length?`<div class="bwnote" style="color:var(--hyper-ink)">${gaps.map(g=>`Your ${esc(g.why)}. ${esc(g.fix)}`).join(" ")}</div>`:""}
     ${R.behind.length?`<div class="bwnote" style="color:var(--hyper-ink)">${R.behind.map(k=>MUS_LABEL[k]).join(", ")} ${R.behind.length===1?musVerb(R.behind[0]):"are"} behind your usual. Pick <b>More exercises</b> after a session that trains ${R.behind.length===1&&musVerb(R.behind[0])==="is"?"it":"them"}, and the app adds an exercise for ${R.behind.length===1&&musVerb(R.behind[0])==="is"?"it":"them"}.</div>`:""}
+    <div class="hint" style="margin-top:6px">Any muscle under 5 sets this week gets an exercise added automatically on your next day that trains it.</div>
     ${none.length?`<div class="hint" style="margin-top:6px">Not trained this week: ${none.join(", ")}</div>`:""}
     ${(()=>{ const unk=[...new Set(Object.keys(lifts).filter(d=>d>shift(localDate(new Date()),-28)).flatMap(d=>liftEntries(d).map(e=>e.name)))].filter(n=>!musKnown(n)); return unk.length?`<div class="bwnote" style="color:var(--accent-ink)">Not counted yet: ${unk.map(n=>`<button type="button" class="mtag unk" onclick="goLifts();askMuscle('${jsq(n)}')">${esc(n)}</button>`).join(" ")} Tap one to pick its muscle.</div>`:""; })()}
     <div class="hint">Green zone: 10–20 sets a week, the range most research finds works well for growth. Grey tick: your usual week${R.hasBase?"":" (shows after 2 weeks of logging)"}. Helper muscles count half: bench is 1 set of chest plus ½ triceps and ½ shoulders. Back and shoulders are split by region: rows hit the upper back most and pulldowns hit the lats most, while pressing covers the front delts but barely works the side and rear delts, so those need their own exercises.</div>`;
