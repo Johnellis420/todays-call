@@ -975,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.50.0";
+const APP_VERSION = "1.51.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1239,9 +1239,8 @@ function cycleNote(){
 // What was trained on a day: the "what did you train" tap if there is one,
 // otherwise the split saved with any sets logged that day.
 function trainedOn(d){
-  const did=logs[d] && logs[d].did;
-  if(did) return did;
-  const v=lifts[d];
+  const did=logs[d] && logs[d].did, v=lifts[d];
+  if(did && !(did==="Cardio" && v && liftEntries(d).length && !SPLIT().includes("Cardio"))) return did;   // tapped Cardio but also lifted: the lifting counts
   if(v && liftEntries(d).length) return (!Array.isArray(v) && v.split) || "Lifted";
   let c=[]; try{ c=cardio[d]||[]; }catch(_){} const cs=c.find(e=>e.split); if(cs) return cs.split;   // cardio on a Cardio / Abs day counts as that day
   return null;
@@ -1454,8 +1453,9 @@ function renderForm(){
   if(form.kcal!=="" || form.work!=null) document.getElementById("extras").open=true;
   renderCycleBox();
   const ns=plannedSplit(form.date);
-  document.getElementById("didChips").innerHTML=[...SPLIT(),"Rest"].map(s=>
-    `<button class="${form.did===s?"on":""} ${s===ns&&!form.did?"next":""}" onclick="setDid('${jsq(s)}')">${esc(s)}</button>`).join("");
+  document.getElementById("didChips").innerHTML=[...SPLIT(), ...(SPLIT().includes("Cardio")?[]:["Cardio"]), "Rest"].map(s=>
+    `<button class="${form.did===s?"on":""} ${s===ns&&!form.did?"next":""}" onclick="setDid('${jsq(s)}')">${s==="Cardio"&&!SPLIT().includes("Cardio")?"🏃 Cardio":esc(s)}</button>`).join("")
+    + (form.did==="Cardio" ? `<div class="hint" style="width:100%">Counted as a cardio day. Your lifting split stays where it is. <button type="button" class="linkbtn" onclick="closeSheet();openCardioLog()">Log the cardio</button> to track minutes and calories.</div>` : "");
   document.getElementById("delWrap").classList.toggle("hide", !logs[form.date]);
   renderCiState();
   document.getElementById("saveBtn").textContent = logs[form.date] ? "Update check-in" : "Save check-in";
@@ -1712,7 +1712,8 @@ function sessions(name){
   }).filter(Boolean);
 }
 function setsText(sets){ return sets.map(e=>`${fmtSet(e)}×${e.r}${e.s>1?" ×"+e.s:""}`).join(", "); }
-function splitFor(date){ const did=logs[date]?.did; return (did && did!=="Rest") ? did : plannedSplit(date); }
+const liftDid = did => did && did!=="Rest" && !(did==="Cardio" && !SPLIT().includes("Cardio"));   // "Cardio" from the check-in chips isn't a lifting split
+function splitFor(date){ const did=logs[date]?.did; return liftDid(did) ? did : plannedSplit(date); }
 
 function howTo(name){
   const q=String(name).replace(/\bDB\b/g,"Dumbbell").replace(/\bKB\b/g,"Kettlebell")+" exercise proper form";
@@ -2069,13 +2070,36 @@ function pickSwap(i, alt){
   openSwap=-1; renderCall();
   toast(alt===orig ? "Back to "+orig : (remember ? `Always ${alt} instead of ${orig}` : `Swapped to ${alt} for today`));
 }
+// Your equipment's actual weights (home gyms): {dumbbell:[5,10,…], kettlebell:[…]}, per hand. Empty = a full rack.
+// "5, 10, 15, 20, 25", "5-25" (steps of 5, or 2 kg) and "up to 25" all work.
+function parseWeights(t){
+  const out=new Set(), stp=U()==="kg"?2:5, add=v=>{ v=Math.round(v*100)/100; if(v>0 && v<=300 && out.size<60) out.add(v); };
+  let x=String(t||"").toLowerCase().replace(/lbs?|kgs?|each|pounds?/g," ");
+  x=x.replace(/up\s*to\s*(\d+(?:\.\d+)?)/g,(_,n)=>{ for(let v=stp; v<=+n+1e-9; v+=stp) add(v); return " "; });
+  x=x.replace(/(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)/g,(_,a,b)=>{ for(let v=+a; v<=+b+1e-9; v+=stp) add(v); return " "; });
+  x.split(/[^\d.]+/).filter(Boolean).forEach(n=>add(+n));
+  return [...out].sort((a,b)=>a-b);
+}
+const gearW = () => (profile && profile.weights) || {};
+function gearKind(name){
+  const n=String(name||""), k=exKey(n), eq=k?EX[k].eq:[];
+  if(/barbell|machine|cable|smith|band/i.test(n) && !/\b(db|dumbbells?)\b/i.test(n)) return null;
+  if(/\b(kb|kettlebells?)\b/i.test(n) || (eq.includes("kettlebell") && !eq.includes("dumbbell"))) return "kettlebell";
+  if(/\b(db|dumbbells?)\b/i.test(n) || eq.includes("dumbbell")) return "dumbbell";
+  return null;
+}
 function renderEquip(prefix, obj, onChange){
   const E=withKbDefault(obj.equip);
   const box=document.getElementById(prefix+"Equip");
   const match=EQUIP_PRESETS.findIndex(([,v])=>EQUIP.every(([k])=>!!v[k]===!!E[k]));
   box.innerHTML=`<div class="chips">${EQUIP_PRESETS.map(([n],i)=>`<button type="button" class="${i===match?"on":""}" data-p="${i}">${n}</button>`).join("")}</div>
     <div class="eqg">${EQUIP.map(([k,l])=>`<button type="button" class="${E[k]?"on":""}" data-k="${k}">${l}</button>`).join("")}</div>
+    ${[["dumbbell","Your dumbbells (each)"],["kettlebell","Your kettlebells"]].filter(([k])=>E[k]).map(([k,l])=>{ const W=(obj.weights||{})[k]||[];
+      return `<div class="mini" style="margin-top:10px"><label style="text-align:left" for="${prefix}W_${k}">${l} <span class="muted" style="font-weight:500;text-transform:none;letter-spacing:0">(optional, for home setups)</span></label>
+        <input type="text" id="${prefix}W_${k}" data-w="${k}" inputmode="text" autocomplete="off" placeholder="${k==="dumbbell"?(U()==="kg"?"e.g. 2, 4, 6, 8, 10 or 2-12":"e.g. 5, 10, 15, 20, 25 or 5-25"):(U()==="kg"?"e.g. 8, 12, 16":"e.g. 15, 25, 35")}" value="${esc(W.join(", "))}">
+        <div class="hint" style="margin-top:4px">${W.length?`Plans stick to these: ${W.map(fmtW).join(", ")} ${U()}. Past ${fmtW(W[W.length-1])}, it adds reps instead of weight.`:"Leave blank if you train at a gym with a full rack."}</div></div>`; }).join("")}
     <div class="hint">Starter workouts swap out anything you can't do. You can also swap any exercise in your plan with the ⇄ button.</div>`;
+  box.querySelectorAll("[data-w]").forEach(i=>i.onchange=()=>{ const W=parseWeights(i.value); obj.weights={...(obj.weights||{}), [i.dataset.w]:W}; if(!W.length) delete obj.weights[i.dataset.w]; onChange(); });
   box.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>{ obj.equip={...EQUIP_PRESETS[+b.dataset.p][1]}; onChange(); });
   box.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{ E[b.dataset.k]=!E[b.dataset.k]; obj.equip=E; onChange(); });
 }
@@ -2087,7 +2111,7 @@ function renderSavedSwaps(){
 }
 
 /* ================= WORKOUT PLAN ================= */
-function splitOfDate(d){ const did=logs[d]?.did; if(did && did!=="Rest") return did; const v=lifts[d]; return (v && !Array.isArray(v) && v.split) || null; }
+function splitOfDate(d){ const did=logs[d]?.did; if(liftDid(did)) return did; const v=lifts[d]; return (v && !Array.isArray(v) && v.split) || null; }
 // "Stretch" exercises load the muscle while it's long. Seated leg curls grew the hamstrings more than lying ones
 // (+14% vs +9%, Maeo et al. 2021), and overhead triceps extensions grew the triceps more than pushdowns (Maeo et al. 2023).
 // Newer reviews are more mixed, so the app makes sure each muscle gets at least one, not that every exercise is one.
@@ -2262,6 +2286,27 @@ function refPrior(name, date){   // same-muscle sets before this lift in the ses
   const es=liftEntries(date), lk=looseKey(name), i=es.findIndex(e=>looseKey(e.name)===lk); if(i<0) return null;
   return priorLoad(name, es.slice(0,i).filter(e=>looseKey(e.name)!==lk).map(e=>({name:e.name, sets:e.s||1})));
 }
+// Home gear: snap dumbbell/kettlebell weights to ones you own. If the plan wants more than your heaviest,
+// stay at your heaviest and add reps at the same effort (Epley), up to 20; past that, slow the lowering.
+// Lifting lighter for more reps, taken close to failure, builds muscle about as well (Schoenfeld et al. 2017).
+function gearAdjust(items){
+  items.forEach(it=>{
+    const kind=gearKind(it.name), W=kind && gearW()[kind]; if(!W || !W.length || !(it.w>0) || it.bw || !it.rx) return;
+    const reps0=Number(it.rx.reps)||10, max=W[W.length-1], pick=[...W].reverse().find(v=>v<=it.w+1e-9) ?? W[0];
+    if(Math.abs(pick-it.w)<1e-9) return;
+    const cap=it.w>max, nw=cap?max:pick, eff=e1rm(it.w, reps0);
+    let reps=Math.max(reps0, Math.round(30*(eff/nw-1)));
+    if(!cap) reps=Math.min(reps, reps0+4);
+    const lt=it.st && it.st.last && it.st.last.top; if(cap && lt && lt.w>=nw-1e-9) reps=Math.max(reps, lt.r+1);   // already at your heaviest: beat last time by a rep
+    const tempo = reps>20; if(tempo) reps=20;
+    const head=it.txt.split("<div")[0], sets=(it.rx.sets||3)+(it.rx.back||0);
+    const rest=it.txt.slice(head.length).replace(/<div class="ls"[^>]*>[^<]*(Go up to|go up to)[^<]*<\/div>/,"");   // the "go up to X" note no longer applies
+    it.txt=`${sets} × <b>${reps}</b> @ <b>${wDisp(it.name,nw)}</b>`+rest+`<div class="ls" style="color:var(--hyper-ink)">${cap
+      ? `Your ${kind==="dumbbell"?"dumbbells top":"kettlebells top"} out at ${fmtW(max)} ${U()}, so the plan adds reps instead of weight.${tempo?" At 20 reps, make it harder: lower for 3 seconds, pause at the bottom, or go single-arm or single-leg.":""}`
+      : `Rounded to the ${fmtW(nw)} ${U()} you have${reps>reps0?`, with ${reps-reps0} more rep${reps-reps0===1?"":"s"} to make up for it`:""}.`}</div>`;
+    it.gear={from:it.w, to:nw, reps}; it.w=nw; it.rx={...it.rx, reps, kind: it.rx.kind==="top"?"straight":it.rx.kind}; it.w2=null;
+  });
+}
 function orderAdjust(items, date){
   const done=[];
   items.forEach(it=>{
@@ -2399,6 +2444,7 @@ function buildPlan(date, split, call){
     const before=items.map(it=>it.orig).join("|"); items=items.map((it,k)=>[it,k]).sort((x,y)=>pos(x[0].orig)-pos(y[0].orig) || x[1]-y[1]).map(x=>x[0]);
     names=items.map(it=>it.orig); ordered = before!==names.join("|"); }
   if(!dl) orderAdjust(items, date);
+  gearAdjust(items);
   return {...p, names, items, split, call, deload:dl, fit, ordered, gaps, fbNote: fbNote(fb, call, N, half, p.added)};
 }
 /* ================= workout timer ================= */
@@ -4374,7 +4420,7 @@ let suStep=0, suRedo=null; const SU_LAST=8;
 function redoSetup(){
   suRedo={bw: profile.bw||""}; suStep=1;
   draft={units:profile.units, goal:profile.goal, focus:focusOf(profile), exp:expOf(profile), sex:profile.sex, cycle:JSON.parse(JSON.stringify(profile.cycle||defaultCycle())), split:profile.split.map(d=>({...d})),
-         equip:{...(profile.equip||{})}, sleepNeed:profile.sleepNeed||DEFAULT_NEED, days:profile.days||4, sessMin:profile.sessMin||60, warmIn:profile.warmIn!==false, splitTouched:true};
+         equip:{...(profile.equip||{})}, weights:{...(profile.weights||{})}, sleepNeed:profile.sleepNeed||DEFAULT_NEED, days:profile.days||4, sessMin:profile.sessMin||60, warmIn:profile.warmIn!==false, splitTouched:true};
   document.getElementById("suBw").value=profile.bw||"";
   showView("setup"); window.scrollTo(0,0);
 }
@@ -4384,7 +4430,7 @@ function finishRedo(){
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
   const typed=document.getElementById("suBw").value, d=draft, orig=suRedo;
   if(d.units!==profile.units) changeUnits(d.units);            // converts your logged lifts and weigh-ins
-  Object.assign(profile, {goal:d.goal, focus:focusOf(d), exp:expOf(d), split, sex:d.sex||"na", cycle:cleanCycle(d.cycle), equip:cleanEquip(d.equip), sleepNeed:d.sleepNeed||DEFAULT_NEED, days:d.days||4, sessMin:d.sessMin||60, warmIn:d.warmIn!==false});
+  Object.assign(profile, {goal:d.goal, focus:focusOf(d), exp:expOf(d), split, sex:d.sex||"na", cycle:cleanCycle(d.cycle), equip:cleanEquip(d.equip), weights:cleanWeights(d.weights), sleepNeed:d.sleepNeed||DEFAULT_NEED, days:d.days||4, sessMin:d.sessMin||60, warmIn:d.warmIn!==false});
   if(profile.sex==="male") profile.cycle.on=false;
   if(d.weekdays) profile.weekdays=d.weekdays; else if(d.weekdays===null) delete profile.weekdays;
   const bw=Number(typed); if(bw>0 && String(typed)!==String(orig.bw)) profile.bw=bw;
@@ -4429,7 +4475,7 @@ function finishSetup(){
   const split=cleanSplit(draft.split);
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
   const bw=Number(document.getElementById("suBw").value);
-  profile={units:draft.units, goal:draft.goal, split, bw: bw>0?bw:"", sex:draft.sex||"na", cycle:cleanCycle(draft.cycle), equip:cleanEquip(draft.equip), swaps:{}, focus:focusOf(draft), exp:expOf(draft), sleepNeed:draft.sleepNeed||DEFAULT_NEED, learn:true, acceptedAt:new Date().toISOString(), v:1, days:draft.days||4, sessMin:draft.sessMin||60, warmIn:draft.warmIn!==false};
+  profile={units:draft.units, goal:draft.goal, split, bw: bw>0?bw:"", sex:draft.sex||"na", cycle:cleanCycle(draft.cycle), equip:cleanEquip(draft.equip), weights:cleanWeights(draft.weights), swaps:{}, focus:focusOf(draft), exp:expOf(draft), sleepNeed:draft.sleepNeed||DEFAULT_NEED, learn:true, acceptedAt:new Date().toISOString(), v:1, days:draft.days||4, sessMin:draft.sessMin||60, warmIn:draft.warmIn!==false};
   if(draft.weekdays) profile.weekdays=draft.weekdays;
   prefs={...prefs, dur:profile.sessMin}; store(KEYS.prefs,prefs);
   if(profile.sex==="male") profile.cycle.on=false;
@@ -4453,7 +4499,7 @@ function renderSettings(){
   document.getElementById("stGoalHint").textContent = `Rest is called below ${G.rest} readiness. Heavy days need a better-than-usual morning (at least ${G.heavy}), alternate with volume days for each split day, and max out at 1–2 a week.`+(isCut()?" A cut raises the bars, because recovery is slower in a calorie deficit.":"");
   renderSplitEditor("st");
   renderAboutYou("st", profile, (quiet)=>{ profile.cycle=cleanCycle(profile.cycle); if(profile.sex==="male") profile.cycle.on=false; store(KEYS.profile,profile); renderSettings(); if(!quiet) toast("Saved"); });
-  renderEquip("st", profile, ()=>{ profile.equip=cleanEquip(profile.equip); store(KEYS.profile,profile); renderSettings(); });
+  renderEquip("st", profile, ()=>{ profile.equip=cleanEquip(profile.equip); profile.weights=cleanWeights(profile.weights); store(KEYS.profile,profile); renderSettings(); if(lastAssess) renderCall(); });
   renderSavedSwaps();
   renderSleepSettings();
   const lb=load(KEYS.backup,null);
@@ -4536,6 +4582,7 @@ function renderAboutYou(prefix, obj, onChange){
   num(prefix+"CycLen",21,45,"len"); num(prefix+"CycPlen",2,10,"plen");
   box.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{ c.starts=c.starts.filter(d=>d!==b.dataset.rm); onChange(); });
 }
+function cleanWeights(w){ const o={}; if(w && typeof w==="object") ["dumbbell","kettlebell"].forEach(k=>{ if(Array.isArray(w[k])){ const a=[...new Set(w[k].map(Number).filter(v=>v>0&&v<=300))].sort((x,y)=>x-y).slice(0,60); if(a.length) o[k]=a; } }); return o; }
 function cleanEquip(e){ const d=withKbDefault(e), o={}; EQUIP.forEach(([k])=>{ o[k] = !!d[k]; }); return o; }
 function cleanSwaps(sw){ const o={}; if(sw && typeof sw==="object") Object.keys(sw).slice(0,100).forEach(k=>{ if(typeof sw[k]==="string") o[String(k).slice(0,60)]=sw[k].slice(0,60); }); return o; }
 function cleanCycle(c){
@@ -4621,7 +4668,7 @@ function applyBackup(d){
       if(typeof e.updatedAt==="string") o.updatedAt=e.updatedAt.slice(0,40);
       L[k]=o; });
     const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length){ X[k]={split:(v&&v.split)||null, entries:es}; if(v && (v.kind==="heavy"||v.kind==="volume")) X[k].kind=v.kind; } });
-    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
+    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), weights:cleanWeights(d.profile.weights), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
           if(Array.isArray(f.which)) { const w=f.which.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); if(w.length) o.which=w; }
           if(typeof f.drop==="string") o.drop=f.drop.slice(0,60); if(typeof f.note==="string" && f.note.trim()) o.note=f.note.slice(0,300); if(f.fromNote) o.fromNote=true;
