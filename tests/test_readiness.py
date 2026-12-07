@@ -153,3 +153,27 @@ def test_call_card_matches_the_plan(page):
     page.click("#saveBtn")
     first = page.evaluate("currentPlan.items[0].rx.label")
     assert first in page.text_content("#callCard")
+
+
+def test_volume_day_with_one_heavy_set_stays_volume(page):
+    """John: a volume day with one low-rep set on one lift was preset to Heavy. It should default to the day's call."""
+    prep(page, days=7)
+    page.evaluate(f"""(() => {{ const d = '{TODAY}';
+      logs[d] = {{date: d, sleepH: 7, sleepQ: 4, sore: 2, energy: 4, score: 70, call: 'hyper'}};
+      lifts[d] = {{split: profile.split[0].name, entries: [
+        {{id: 'a', name: 'Chest Supported T Bar Row', w: 145, r: 9, s: 2}}, {{id: 'b', name: 'Chest Supported T Bar Row', w: 160, r: 6, s: 1}},
+        {{id: 'c', name: 'Single Dumbbell Row', w: 85, r: 12, s: 3}}, {{id: 'd', name: 'Lat Pulldown', w: 140, r: 10, s: 3}},
+        {{id: 'e', name: 'Single Arm Tricep Push Down', w: 17.5, r: 12, s: 3}}]}};
+      store(KEYS.logs, logs); store(KEYS.lifts, lifts); renderCall(); }})()""")
+    assert page.evaluate(f"sessionKind('{TODAY}')") == "volume"
+    assert "Matches today's call" in page.inner_text("#fbToday")
+
+
+def test_heavy_called_day_counts_heavy(page):
+    prep(page, days=7)
+    page.evaluate(f"""(() => {{ const d = '{TODAY}';
+      logs[d] = {{date: d, sleepH: 8, sleepQ: 5, sore: 1, energy: 5, score: 90, call: 'comp'}};
+      lifts[d] = {{split: profile.split[0].name, entries: [{{id: 'a', name: 'Barbell Bench Press', w: 225, r: 5, s: 1}},
+        {{id: 'b', name: 'Incline DB Press', w: 70, r: 10, s: 3}}, {{id: 'c', name: 'Cable Fly', w: 30, r: 12, s: 3}}]}};
+      store(KEYS.logs, logs); store(KEYS.lifts, lifts); }})()""")
+    assert page.evaluate(f"sessionKind('{TODAY}')") == "heavy"

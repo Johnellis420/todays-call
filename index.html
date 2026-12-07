@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.49.3";
+const APP_VERSION = "1.49.4";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3565,9 +3565,18 @@ function sessionKind(d){
   if(v && !Array.isArray(v) && (v.kind==="heavy" || v.kind==="volume")) return v.kind;
   return autoKind(d);
 }
+// Default to what the day was called. A volume day only counts as heavy when at least half your main
+// (loaded compound) lifts were done heavy: top set by weight at 6 reps or fewer. One heavy-ish set doesn't
+// flip it. A heavy-called day stays heavy unless nothing was done heavy. No check-in: the same half rule.
+function heavyLifts(d){
+  const by={}; liftEntries(d).filter(e=>e.w>0 && e.r>0 && isCompound(e.name) && !isAssisted(e.name)).forEach(e=>{ const k=looseKey(e.name); if(!by[k] || e.w>by[k].w || (e.w===by[k].w && e.r<by[k].r)) by[k]=e; });
+  const tops=Object.values(by); return {n:tops.length, heavy:tops.filter(e=>e.r<=6)};
+}
 function autoKind(d){
   const es=liftEntries(d); if(!es.length) return null;
-  return es.some(e=>e.w>0 && e.r>0 && e.r<=6 && isCompound(e.name) && !isAssisted(e.name)) ? "heavy" : "volume";
+  const H=heavyLifts(d), call=logs[d] && logs[d].call;
+  if(call==="comp") return H.heavy.length ? "heavy" : "volume";
+  return H.n && H.heavy.length >= Math.ceil(H.n/2) ? "heavy" : "volume";
 }
 function heavyProof(d){
   const e=liftEntries(d).filter(e=>e.w>0 && e.r>0 && e.r<=6 && isCompound(e.name) && !isAssisted(e.name)).sort((a,b)=>b.w-a.w)[0];
@@ -3719,7 +3728,9 @@ function renderFeedback(id, date){
   const btns=(list,key)=>list.map(([v,l])=>`<button type="button" class="${f[key]===v?"on":""} ${key==="vol"&&sg&&sg.vol===v&&f.vol!==v?"sug":""}" onclick="setFb('${date}','${key}','${v}')">${l}</button>`).join("");
   const kind=sessionKind(date), auto=autoKind(date), rec=logs[date] && logs[date].call, mine=kind!==auto;
   const recK = rec==="comp" ? "heavy" : rec==="hyper" ? "volume" : null;
-  const kindNote = mine ? "You set this." : kind==="heavy" ? `From your sets: ${esc(heavyProof(date))}.` : "From your sets: nothing heavier than 7+ reps on a main lift.";
+  const HL=heavyLifts(date);
+  const kindNote = mine ? "You set this." : recK===kind ? `Matches today's call${kind==="volume"&&HL.heavy.length?` (${HL.heavy.length} of ${HL.n} main lifts went heavy, not enough to count it as heavy)`:""}.`
+    : kind==="heavy" ? `From your sets: ${HL.heavy.length} of ${HL.n} main lift${HL.n===1?"":"s"} went heavy (${esc(heavyProof(date))}).` : "From your sets: your main lifts stayed at 7+ reps.";
   const offRec = recK && recK!==kind ? ` Today was called a ${recK} day, and that's fine: it's logged as what you did${kind==="heavy"?`, so your next ${esc(split)} day builds volume`:""}.` : "";
   el.innerHTML=`<div class="card fb">
     ${timeLine(date)}
