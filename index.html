@@ -151,6 +151,14 @@
   .swsearch{margin-top:10px}
   .swsearch input{width:100%;height:48px;border-radius:12px;border:1px solid var(--line,var(--line));background:var(--panel2);color:var(--text);padding:0 14px;font:inherit;-webkit-appearance:none;appearance:none;box-sizing:border-box}
   .swsearch .chips{margin-top:8px}
+  .lplan{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+  .lpr{display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-height:52px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:inherit;cursor:pointer}
+  .lpr .lpi{flex:0 0 28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--panel);font-weight:700;font-size:13px;color:var(--muted)}
+  .lpr .lpn{display:flex;flex-direction:column;min-width:0}
+  .lpr .lpn b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lpr .lpn small{font-size:12.5px;color:var(--muted)}
+  .lpr.done .lpi{background:var(--ok-ink);color:var(--on-ok)}
+  .lpr.cur{border-color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--accent-ink)}
   .linkbtn{background:none;border:0;padding:0;color:var(--accent-ink);font:inherit;font-weight:600;text-decoration:underline;cursor:pointer}
   .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
   .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px 12px}
@@ -644,6 +652,7 @@
   <div class="card">
     <div class="field">
       <label class="l" for="exName">Exercise</label>
+      <div id="liftPlan"></div>
       <div class="chips" id="exChips" style="margin-bottom:8px"></div>
       <input type="text" id="exName" list="exList" placeholder="Type or pick a lift" autocomplete="off" autocapitalize="words">
       <datalist id="exList"></datalist>
@@ -966,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.49.4";
+const APP_VERSION = "1.50.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1734,7 +1743,21 @@ function renderLifts(){
   const split=splitFor(liftDate);
   const dayCall = logs[liftDate]?.call==="comp" ? "comp" : "hyper";
   const sug=[...planList(split, dayCall, liftDate).names, ...suggestFor(split)].filter((n,i,a)=>a.findIndex(x=>normEx(x)===normEx(n))===i).slice(0,6);
-  document.getElementById("exChips").innerHTML=sug.map(n=>`<button onclick="pickEx('${jsq(n)}')">${esc(n)}</button>`).join("");
+  // Today's plan right here, same order, sets, reps and weights, with your swaps: tap one to fill it in.
+  const lp=document.getElementById("liftPlan"), showPlan = currentPlan && currentPlan.items.length && liftDate===form.date && liftDate===localDate(new Date());
+  if(showPlan){
+    const es=liftEntries(liftDate), names=new Set(es.map(e=>e.name.toLowerCase())), subs=new Set(es.filter(e=>e.forPlan).map(e=>String(e.forPlan).toLowerCase()));
+    const cur=(document.getElementById("exName").value||"").toLowerCase();
+    lp.innerHTML=`<div class="lplan">${currentPlan.items.map((it,i)=>{
+      const done=names.has(it.name.toLowerCase()) || subs.has(it.orig.toLowerCase()), n=es.filter(e=>e.name.toLowerCase()===it.name.toLowerCase()).reduce((a,e)=>a+(e.s||1),0);
+      const rx=it.txt.split("<div")[0].replace(/<[^>]+>/g,"").trim();
+      return `<button type="button" class="lpr ${done?"done":""} ${cur===it.name.toLowerCase()?"cur":""}" onclick="pickPlanItem(${i})"><span class="lpi">${done?"✓":i+1}</span><span class="lpn"><b>${esc(it.name)}</b><small>${esc(rx)}${n?` · ${n} set${n===1?"":"s"} logged`:""}</small></span></button>`; }).join("")}</div>
+      <div class="hint" style="margin:-2px 0 10px">Today's plan, with your swaps. Tap one to fill it in, or type any exercise below.</div>`;
+    document.getElementById("exChips").innerHTML="";
+  } else {
+    lp.innerHTML="";
+    document.getElementById("exChips").innerHTML=sug.map(n=>`<button onclick="pickEx('${jsq(n)}')">${esc(n)}</button>`).join("");
+  }
   const lib=[...Object.values(DAYTYPES).flatMap(x=>[...x.comp,...x.hyper]), ...Object.keys(EX)];
   const names=[...new Set([...allNames(),...lib])];
   document.getElementById("exList").innerHTML=names.map(n=>`<option value="${esc(n)}">`).join("");
@@ -3933,6 +3956,16 @@ function openExtra(name){
   setWLabel(); renderLastTime(); window.scrollTo(0,0); if(!name) setTimeout(()=>i.focus(),50);
 }
 let planCtx=null;   // the plan slot you opened from Today, so a substitute you log counts for it
+function pickPlanItem(i){   // from the Lifts tab's plan list: fill it in without leaving the page
+  const it=currentPlan?.items[i]; if(!it) return;
+  planCtx={date:form.date, slot:it.orig, name:it.name, planNames:currentPlan.items.map(x=>x.name.toLowerCase())};
+  const x=document.getElementById("exName"); x.value=it.name; prefilledFor=(canonName(it.name)||"").toLowerCase();
+  document.getElementById("wIn").value = it.w!=null ? it.w : (it.bw?0:"");
+  document.getElementById("rIn").value = it.rx.reps;
+  document.getElementById("sIn").value = 1;
+  setWLabel(); renderLastTime(); renderLifts();
+  document.getElementById("wIn").scrollIntoView({block:"center", behavior:"smooth"});
+}
 function openLift(i){
   const it=currentPlan?.items[i]; if(!it) return;
   liftDate=form.date; goLifts();
