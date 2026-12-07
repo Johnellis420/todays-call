@@ -87,3 +87,21 @@ def test_rest_day_card_is_one_column(page):
     assert "rest" in page.get_attribute("#callCard", "class")
     disp = page.evaluate("getComputedStyle(document.getElementById('callCard')).display")
     assert disp == "block", disp
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_reorder_done_button_is_readable(browser, server, scheme):
+    """The active Reorder button ('✓ Done') was black text on black in light mode."""
+    c = browser.new_context(viewport={"width": 390, "height": 844}, color_scheme=scheme, service_workers="block")
+    c.add_init_script(DISMISS_OVERLAYS)
+    pg = c.new_page()
+    pg.goto(server)
+    pg.wait_for_function("typeof renderSetup === 'function'")
+    finish_setup(pg)
+    check_in(pg)
+    pg.evaluate("toggleReorder()")
+    ratio = pg.evaluate("""(() => { const b=[...document.querySelectorAll('.ordb.on')][0]; const cs=getComputedStyle(b);
+      const L=s=>{ const [r,g,bb]=s.match(/\\d+(\\.\\d+)?/g).slice(0,3).map(Number).map(v=>{v/=255; return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4);}); return 0.2126*r+0.7152*g+0.0722*bb; };
+      const a=L(cs.color), z=L(cs.backgroundColor); return (Math.max(a,z)+0.05)/(Math.min(a,z)+0.05); })()""")
+    c.close()
+    assert ratio >= 4.5, ratio

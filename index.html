@@ -380,7 +380,7 @@
   .fbw button{font-size:13px}
   .ordbar{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
   .ordb{border:1px solid var(--line);background:var(--panel2);color:var(--text);font:600 13px var(--ui);border-radius:999px;padding:7px 12px;cursor:pointer}
-  .ordb.on{background:var(--text);color:#111;border-color:var(--text)}
+  .ordb.on{background:var(--ok-ink);color:var(--on-ok);border-color:var(--ok-ink)}
   .ordb.freak{border-color:var(--bd-purple);background:var(--tint-purple);color:var(--purple-ink)}
   .bcard.frkc{border-color:var(--bd-purple);background:linear-gradient(180deg,var(--tint-purple),var(--panel) 70%)}
   .frkb{display:flex;flex-direction:column;gap:8px;margin-top:16px}.frkb .btn{margin:0}
@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.49.2";
+const APP_VERSION = "1.49.3";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
