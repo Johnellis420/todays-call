@@ -40,3 +40,17 @@ def test_normal_double_progression_unchanged(page):
     page.evaluate(SEED % "L(3,[['Leg Press',340,11]]);")
     lp = item(page, "Leg Press")
     assert lp["w"] == 340 and lp["reps"] == 12, lp
+
+
+def test_lighter_than_the_heavy_set_even_with_a_stronger_older_session(page):
+    """John's T-bar row: last time 160x7, 170x5, 160x6. An older session with a bigger estimate must not push it up."""
+    finish_setup(page)
+    page.evaluate("""(()=>{ const t=localDate(new Date());
+      profile.split=[{name:'Upper',type:'Upper'},{name:'Lower',type:'Lower'}]; store(KEYS.profile,profile);
+      lifts[shift(t,-20)]={split:'Upper', entries:[{id:'o1',name:'Chest Supported T Bar Row',w:230,r:6,s:3}]};
+      lifts[shift(t,-6)]={split:'Upper', entries:[{id:'a',name:'Chest Supported T Bar Row',w:160,r:7,s:1},{id:'b',name:'Chest Supported T Bar Row',w:170,r:5,s:1},{id:'c',name:'Chest Supported T Bar Row',w:160,r:6,s:1}]};
+      store(KEYS.lifts,lifts); })()""")
+    it = page.evaluate("""(()=>{ const it=buildPlan(localDate(new Date()),'Upper','hyper').items.find(i=>i.name==='Chest Supported T Bar Row');
+      return {w:it.w, txt:it.txt.replace(/<[^>]+>/g,' ')}; })()""")
+    assert it["w"] <= 155, it          # about 145 for 8-10, never above the 170 heavy set
+    assert "Last time was heavy (170×5)" in it["txt"]

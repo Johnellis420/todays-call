@@ -966,7 +966,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.49.1";
+const APP_VERSION = "1.49.2";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2316,7 +2316,7 @@ function buildPlan(date, split, call){
       const low = x => x.top.w>0 && x.top.r<8 && !isAssisted(name);
       const ref = !low(lastS) ? lastS : (vol && dayDiff(vol.date,date)<=42 ? vol : null);
       if(ref){ prog = isAssisted(name) ? assistProg(ref.top, fb && fb.feel) : progression(ref.top, fb && fb.feel); if(ref!==lastS) prog.note+=` (from your last volume day, ${nice(ref.date)})`; }
-      else heavyRef=lastS.top;
+      else heavyRef={top:lastS.top, e1:lastS.best};
     }
     if(prog && dl){ const t=st.last.top; prog={w:t.w, reps:t.r, note: t.w>0 ? `Deload: same ${wDisp(name,t.w)}, fewer sets. Leave 3+ reps in the tank.` : "Deload: fewer sets, leave 3+ reps in the tank."}; }
     if(prog){
@@ -2326,12 +2326,15 @@ function buildPlan(date, split, call){
       if(prog.w<=0) bw=true;
     } else if(st && st.e1>0){
       w=wFor(st.e1, rx.reps, rx.rir);
+      // Coming off a heavy session: size it from THAT session (the one we name), not the best of the last three,
+      // and never at or above the heavy set itself. 170×5 → about 145 for 8–10.
+      if(heavyRef){ w=Math.min(wFor(heavyRef.e1, rx.reps, rx.rir), roundW(heavyRef.top.w*0.9)); }
       if(fb && call==="comp" && p.mine){ if(fb.feel==="easy") w=roundW(w*1.025); if(fb.feel==="much") w=roundW(w*0.95); }
       if(isFixedBar(name)){ const st2=U()==="kg"?5:10; w=Math.max(st2, Math.round(w/st2)*st2); }
       if(rx.kind==="top"){ w2=roundW(w*0.88); txt=`Top set 1×5 @ <b>${wDisp(name,w)}</b>, then ${rx.back}×6–8 @ <b>${wDisp(name,w2)}</b>`;
         txt+=`<div class="ls">Warm up first: ${warmRamp(name,w)}</div>`; }
       else txt=`${rx.label} @ <b>${wDisp(name,w)}</b>`;
-      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">Last time was heavy (${fmtW(heavyRef.w)}×${heavyRef.r}). Volume day: lighter weight, more reps.</div>`;
+      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">Last time was heavy (${fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
     } else if(st && st.e1===0){
       bw=true; const r=Math.max(3, st.maxReps-rx.rir);
       txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight (add weight if that's easy)`;
