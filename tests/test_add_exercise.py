@@ -54,7 +54,7 @@ def test_remove_and_no_duplicates(page):
     setup_with_history(page)
     page.evaluate("addToPlan('DB Lateral Raise'); addToPlan('DB Lateral Raise')")
     assert plan_names(page).count("DB Lateral Raise") == 1
-    page.click("#planCard button:has-text('Remove')")
+    page.click("#planCard .px:has-text('DB Lateral Raise') button:has-text('Remove')")
     assert "DB Lateral Raise" not in plan_names(page)
 
 
