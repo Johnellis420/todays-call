@@ -975,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.52.0";
+const APP_VERSION = "1.52.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3974,13 +3974,29 @@ function extrasBlock(plan){
   const have=new Set([...inPlan, ...extra.map(n=>n.toLowerCase())]);
   const sug=[...new Set([...(plan.pool||[]), ...splitPool(plan.split)])].filter(n=>!have.has(n.toLowerCase())).slice(0,8);
   return `${extra.length?`<div class="src" style="margin:10px 0 -4px">Added today</div>`:""}${rows}
-    <div class="px addx" onclick="toggleAdd()"><div class="i">＋</div><div><div class="nm">Add an exercise</div><div class="rx">${addOpen?"Pick one to add it to today's plan, or type your own":"Add one to today's plan, or log anything extra"}</div></div><div class="go">${addOpen?"×":"›"}</div></div>
-    ${addOpen?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${sug.map(n=>`<button type="button" onclick="addToPlan('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}</small></button>`).join("")}<button type="button" onclick="openExtra('')">✏️ Type my own</button></div></div>`:""}`;
+    <div class="px addx" onclick="toggleAdd()"><div class="i">＋</div><div><div class="nm">Add an exercise</div><div class="rx">${addOpen?"Pick one, or search for any exercise":"Plan more for today, or log anything extra"}</div></div><div class="go">${addOpen?"×":"›"}</div></div>
+    ${addOpen?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${sug.map(n=>`<button type="button" onclick="addToPlan('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}</small></button>`).join("")}</div>
+      <div class="swsearch"><input type="search" id="addSearch" placeholder="🔎 Search or type any exercise" autocomplete="off" autocapitalize="words" enterkeyhint="done" oninput="addSearch(this.value)" onkeydown="if(event.key==='Enter'&&this.value.trim()) addToPlan(tidyName(this.value))"><div id="addRes" class="chips"></div></div>
+      <div class="hint" style="margin-top:8px">Adding plans it for today without starting your workout. Already did it? <button type="button" class="linkbtn" onclick="openExtra('')">Log it now</button></div></div>`:""}`;
 }
 function splitPool(sp){   // everything you've done on this split day before, most recent first
   const out=[]; Object.keys(lifts).filter(d=>d<form.date && splitOfDate(d)===sp).sort().reverse().forEach(d=>liftEntries(d).forEach(e=>{ if(!out.includes(e.name)) out.push(e.name); })); return out;
 }
 function toggleAdd(){ addOpen=!addOpen; renderCall(); }
+const tidyName = q => String(q).trim().replace(/\s+/g," ").replace(/\b\w/g,c=>c.toUpperCase()).slice(0,60);
+// Plan ahead: search the library and your own exercises, or add any name. Nothing is logged, so the timer doesn't start.
+function addSearch(q){
+  const el=document.getElementById("addRes"); if(!el) return;
+  const norm=x=>String(x).toLowerCase().replace(/dumbbells?/g,"db").replace(/barbell/g,"bb").replace(/kettlebell/g,"kb").replace(/[^a-z0-9 ]/g," ");
+  const words=norm(q).split(/\s+/).filter(Boolean); if(!words.length){ el.innerHTML=""; return; }
+  const onPlan=new Set((currentPlan?currentPlan.items.map(i=>i.name):[]).map(n=>n.toLowerCase()));
+  const hits=[...new Set([...loggedNames(), ...Object.keys(EX)])].filter(n=>!onPlan.has(n.toLowerCase()))
+    .filter(n=>{ const h=norm(n+" "+(EX[n]?eqText(n):"")+" "+(MUS_LABEL[primaryMus(n)[0]]||"")); return words.every(w=>h.includes(w)); })
+    .sort((a,b)=>(hasEq(b)-hasEq(a)) || a.length-b.length).slice(0,8);
+  const t=tidyName(q), exact=hits.some(n=>n.toLowerCase()===t.toLowerCase());
+  el.innerHTML = hits.map(n=>`<button type="button" class="${hasEq(n)?"":"na"}" onclick="addToPlan('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}${EX[n]?"":" · you've logged this"}</small></button>`).join("")
+    + (!exact && t.length>=3 ? `<button type="button" onclick="addToPlan('${jsq(t)}')">＋ Add “${esc(t)}”<small>your own name</small></button>` : "");
+}
 const dayAdds = d => { const A=prefs.dayAdds; return (A && typeof A==="object" && Array.isArray(A[d])) ? A[d] : []; };
 function setDayAdds(d, list){
   const A={...(prefs.dayAdds||{})}, keep=shift(localDate(new Date()),-14); Object.keys(A).forEach(k=>{ if(k<keep) delete A[k]; });
@@ -3988,12 +4004,10 @@ function setDayAdds(d, list){
   prefs={...prefs, dayAdds:A}; store(KEYS.prefs, prefs);
 }
 // Picking a suggestion puts it on today's plan (bottom, with a suggested weight). Log it from there like any row.
-function addToPlan(name){
-  addOpen=false;
+function addToPlan(name){   // the add panel stays open so you can plan several in a row
   if(!dayAdds(form.date).some(n=>sameEx(n,name))) setDayAdds(form.date, [...dayAdds(form.date), name]);
   renderCall(); toast(`Added ${name} to today's plan`);
-  const rows=[...document.querySelectorAll("#planCard .px")].filter(r=>r.querySelector(".nm") && r.querySelector(".nm").textContent.startsWith(name));
-  if(rows.length) rows[0].scrollIntoView({block:"center", behavior:"smooth"});
+  document.querySelector(".px.addx")?.scrollIntoView({block:"center"});
 }
 function removeAdd(name){
   setDayAdds(form.date, dayAdds(form.date).filter(n=>n!==name));
