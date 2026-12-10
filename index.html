@@ -975,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.53.0";
+const APP_VERSION = "1.53.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2000,6 +2000,8 @@ Object.assign(EX, {
   "Adductor Machine":{eq:["machine"],alts:["Cable Hip Adduction","Copenhagen Plank"]},
   "Cable Hip Adduction":{eq:["cable"],alts:["Adductor Machine","Copenhagen Plank"]},
   "Copenhagen Plank":{eq:["bench"],alts:["Adductor Machine","Cable Hip Adduction"]},
+  "Cable Glute Kickback":{eq:["cable"],alts:["Donkey Kick","Glute Bridge","Hip Thrust Machine"]},
+  "Donkey Kick":{eq:[],alts:["Cable Glute Kickback","Glute Bridge","Single-Leg Glute Bridge"]},
   "Hip Abduction Machine":{eq:["machine"],alts:["Band Hip Abduction","Cable Pull-Through"]},
   "Band Hip Abduction":{eq:["bands"],alts:["Hip Abduction Machine","Glute Bridge"]},
   "Seated Calf Raise":{eq:["machine"],alts:["Calf Raise","DB Calf Raise"]},
@@ -2670,13 +2672,15 @@ const MUS_RULES=[
   [/\b(adduct(ion|or|ors)?|copenhagen)\b/, {adductors:1}],
   [/\b(crunch(es)?|planks?|sit-?ups?|leg raises?|knee raises?|toes to bar|russian twists?|wood ?chops?|pallof|ab wheel|roll-?outs?|dead ?bugs?|hollow|v-?ups?|abs|ab|obliques?|dragon flags?|side bends?)\b/, {abs:1}],
   [/\b(leg curls?|hamstring curls?|nordic|lying curls?|glute[- ]ham)\b/, {hams:1}],
+  // Kickbacks: leg/glute/cable/machine/band ones are glutes; DB, arm or tricep ones are triceps; a bare "Kickbacks" asks.
+  [/^(?!.*\b(triceps?|arms?|db|dumbbells?)\b).*\b(legs?|single[- ]leg|glutes?|hips?|booty|donkey|ankle|cable|machine|bands?|banded|quadruped|smith)\b.*\bkick-?backs?\b|\bkick-?backs?\b.*\b(legs?|glutes?)\b/, {glutes:1, hams:0.5}],
   [/\b(glutes?|hip thrusts?|thrusts?|bridges?|abduct(ion|or)s?|donkey kicks?|frog pumps?|pull-?throughs?|swings?)\b/, {glutes:1, hams:0.5}],
   [/\bcurls?\b/, {biceps:1}],
   [/\b(close[- ]grip (bench|press|push-?ups?)|jm press|diamond push-?ups?)\b/, {triceps:1, chest:0.5}],
   [/\bdips?\b/, {triceps:1, chest:0.5, shoulders:0.5}],
   [/\b(leg extensions?|sissy)\b/, {quads:1}],
   [/\b(back extensions?|hyperextensions?|reverse hypers?|supermans?)\b/, {back:1, glutes:0.5, hams:0.5}],
-  [/\b(push-?downs?|triceps?|skull ?crushers?|kick-?backs?|french press|extensions?)\b/, {triceps:1}],
+  [/\b(push-?downs?|triceps?|skull ?crushers?|(db|dumbbells?|arm) kick-?backs?|french press|extensions?)\b/, {triceps:1}],
   [/\b(rear delts?|reverse (fly|flye|flyes|flys|pec deck)|face pulls?|pull-?aparts?)\b/, {shoulders:1, back:0.5}],
   [/\b(lateral|laterals|side raises?|front raises?|y-?raises?|upright rows?|lu raises?|delts?|shoulder fly|shoulder flyes?|shoulder flys|cable y)\b/, {shoulders:1}],
   [/\b(fly|flye|flyes|flys|pec deck|crossovers?|squeeze press)\b/, {chest:1}],
