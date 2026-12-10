@@ -975,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.52.3";
+const APP_VERSION = "1.53.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1699,7 +1699,9 @@ function allNames(){
 // ...but seated and standing stay separate lifts (you press less standing), so "Sitting Barbell Shoulder Press" and
 // "Standing Barbell Shoulder Press" each keep their own history.
 const posture = n => /\b(seated|sitting)\b/i.test(n) ? "|seated" : /\bstanding\b/i.test(n) ? "|standing" : "";
-const looseKey = n => normEx(String(n).replace(/\bcg\b/ig,"close grip")).replace(/press$/,"") + posture(n);
+// "T Bar Rows" = "T Bar Row", "Curls" = "Curl", "Crunches" = "Crunch", "Pull-ups" = "Pull-up" (not "Press", "Abs")
+const deplural = s => String(s).replace(/\b(\w+?(?:ch|sh|x))es\b/ig,"$1").replace(/\b(?!abs\b)(\w+[^su\W])s\b/ig,"$1");
+const looseKey = n => normEx(deplural(String(n)).replace(/\bcg\b/ig,"close grip")).replace(/press$/,"") + posture(n);
 function sessions(name){
   const k=name.toLowerCase(), lk=looseKey(name);
   return Object.keys(lifts).sort().map(d=>{
@@ -2311,6 +2313,8 @@ function gearAdjust(items){
     it.gear={from:it.w, to:nw, reps}; it.w=nw; it.rx={...it.rx, reps, kind: it.rx.kind==="top"?"straight":it.rx.kind}; it.w2=null;
   });
 }
+function loadDiv(name, w, w2){ const ll=loadLine(name, w); if(!ll) return ""; const b=w2&&loadLine(name,w2); return `<div class="ls lload">${ll}${b?`; back-offs: ${b.replace(/^Load: /,"").replace(/ (per side|on one end).*$/," $1")}`:""}</div>`; }
+const fixLoad = it => { it.txt=it.txt.replace(/<div class="ls lload">[\s\S]*?<\/div>/, loadDiv(it.name, it.w, it.w2)); };
 function orderAdjust(items, date){
   const done=[];
   items.forEach(it=>{
@@ -2326,7 +2330,7 @@ function orderAdjust(items, date){
         it.txt+=`<div class="ls">${diff>0
           ? `Later in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so ${fmtW(it.w-nw)} ${U()} lighter than usual.`
           : `Earlier in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so you're fresher: ${fmtW(nw-it.w)} ${U()} heavier.`}</div>`;
-        it.orderAdj={from:it.w, to:nw, now, ref}; it.w=nw;
+        it.orderAdj={from:it.w, to:nw, now, ref}; it.w=nw; fixLoad(it);
       }
     }
     done.push({name:it.name, sets});
@@ -2422,7 +2426,7 @@ function buildPlan(date, split, call){
     } else {
       txt=`${rx.label}, pick a weight you could do ~${rx.reps+rx.rir} times`;
     }
-    { const ll=loadLine(name, w); if(ll) txt+=`<div class="ls">${ll}${w2&&loadLine(name,w2)?`; back-offs: ${loadLine(name,w2).replace(/^Load: /,"").replace(/ per side.*$/," per side")}`:""}</div>`; }
+    txt+=loadDiv(name, w, w2);
     if(exNote(name)) txt+=`<div class="ls">📝 ${esc(exNote(name))}</div>`;
     if(p.added && orig===p.added) txt+=`<div class="ls" style="color:var(--ok-ink)">Added from your feedback</div>`;
     if(gapWhy[orig]) txt+=`<div class="ls" style="color:var(--ok-ink)">Added to fill a gap: ${esc(gapWhy[orig])}.</div>`;
@@ -4342,23 +4346,28 @@ function setFixedBar(on){ const n=document.getElementById("exName").value; if(!p
 // Plate-loaded machines (leg press, hack squat, T-bar, Hammer Strength…): same plate math, no bar. Most people
 // log just the plates; if you count the sled, set it once per machine. Any other machine can be marked "takes plates".
 const plateEx = () => (profile && profile.plateEx) || {};
+// per-exercise settings: exact name first, then the same name with plurals dropped ("…Rows" finds "…Row")
+function byName(O, name){ const k=String(name||"").toLowerCase(); if(k in O) return O[k]; const d=deplural(k); const m=Object.keys(O).find(x=>deplural(x)===d); return m ? O[m] : undefined; }
 const SLED_RE=/leg press|hack squat|t.?bar row|pendulum|belt squat|plate.?loaded|hammer strength|\bsled\b|v.?squat|iso.?lateral|landmine|smith/i;
-function setPlateEx(on){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; const P={...plateEx()}; if(on) P[n.toLowerCase()]={base:(P[n.toLowerCase()]||{}).base||0}; else P[n.toLowerCase()]={off:true}; profile.plateEx=P; store(KEYS.profile,profile); plateKey=""; plateBarW=null; setWLabel(); toast(on?`${n}: counting plates for you`:`${n}: no plate counter`); }
-function sledBase(name){ const v=plateEx()[String(name||"").toLowerCase()]; return v && v.base>0 ? v.base : 0; }
-function setSledBase(v){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; v=Math.max(0,Math.min(500,Number(v)||0)); profile.plateEx={...plateEx(), [n.toLowerCase()]:{base:v}}; store(KEYS.profile,profile); plateBarW=v; platesFromW(); renderPlates(); }
+function setPlateEx(on){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; const P={...plateEx()}; if(on) P[n.toLowerCase()]={base:(P[n.toLowerCase()]||{}).base||0, ...("one" in (P[n.toLowerCase()]||{})?{one:P[n.toLowerCase()].one}:{})}; else P[n.toLowerCase()]={off:true}; profile.plateEx=P; store(KEYS.profile,profile); plateKey=""; plateBarW=null; setWLabel(); toast(on?`${n}: counting plates for you`:`${n}: no plate counter`); }
+// T-bars and landmines load on one end, so the plates aren't doubled. Any machine can be switched.
+function plateSides(name){ name=name??document.getElementById("exName").value; if(barKind(name)!=="sled") return 2; const v=byName(plateEx(), name); if(v && "one" in v) return v.one?1:2; return /t.?bar row|landmine/i.test(name)?1:2; }
+function setLoadEnds(one){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; const k=n.toLowerCase(), v=plateEx()[k]||{}; profile.plateEx={...plateEx(), [k]:{base:v.base||0, one:!!one}}; store(KEYS.profile,profile); platesFromW(); renderPlates(); toast(one?`${n}: plates on one end, not doubled`:`${n}: plates on both sides, doubled`); }
+function sledBase(name){ const v=byName(plateEx(), name); return v && v.base>0 ? v.base : 0; }
+function setSledBase(v){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; v=Math.max(0,Math.min(500,Number(v)||0)); const o=plateEx()[n.toLowerCase()]||{}; profile.plateEx={...plateEx(), [n.toLowerCase()]:{base:v, ...("one" in o?{one:o.one}:{})}}; store(KEYS.profile,profile); plateBarW=v; platesFromW(); renderPlates(); }
 function loadLine(name, w){   // "4×45 + 10 + 2.5 per side" for a planned weight
   const kind=barKind(name); if(!kind || kind==="fixed" || !(w>0)) return "";
-  const bw = kind==="sled" ? sledBase(name) : defaultBar(name), r=perSide(w,bw); if(!r || !r.out.length) return "";
+  const bw = kind==="sled" ? sledBase(name) : defaultBar(name), sd=plateSides(name), r=perSide(w,bw,sd); if(!r || !r.out.length) return "";
   const pl=r.out.map(([p,n])=>n>1?`${n}×${p}`:p).join(" + ");
-  return `Load: <b>${pl}</b> per side${kind==="sled" ? (bw?` + ${fmtW(bw)} ${U()} sled`:" (plates only)") : ` on a ${fmtW(bw)} ${U()} ${kind==="ez"?"EZ bar":"bar"}`}${r.off>0?` · ${fmtW(r.off)} ${U()} short with standard plates`:""}`;
+  return `Load: <b>${pl}</b>${sd===1?" on one end":" per side"}${kind==="sled" ? (bw?` + ${fmtW(bw)} ${U()} sled`:" (plates only)") : ` on a ${fmtW(bw)} ${U()} ${kind==="ez"?"EZ bar":"bar"}`}${r.off>0?` · ${fmtW(r.off)} ${U()} short with standard plates`:""}`;
 }
 const exNotes = () => (profile && profile.exNotes) || {};
-const exNote = name => exNotes()[String(name||"").toLowerCase()] || "";
+const exNote = name => byName(exNotes(), name) || "";
 let noteEdit=false;
 function saveExNote(v){ const n=document.getElementById("exName").value; if(!profile||!n.trim()) return; const N={...exNotes()}; v=String(v||"").trim().slice(0,140); if(v) N[n.toLowerCase()]=v; else delete N[n.toLowerCase()]; profile.exNotes=N; store(KEYS.profile,profile); noteEdit=false; renderLastTime(); toast(v?"Note saved":"Note removed"); }
 function barKind(name){
   const n=String(name||""); if(!n.trim() || isAssisted(n)) return null;
-  const pe=plateEx()[n.toLowerCase()]; if(pe && pe.off) return null; if(pe) return "sled";
+  const pe=byName(plateEx(), n); if(pe && pe.off) return null; if(pe) return "sled";
   const b=barKind0(n); if(b) return isFixedBar(n) ? "fixed" : b;
   return SLED_RE.test(n) && !/\b(db|dumbbells?|cable|kb|kettlebell)\b/i.test(n) ? "sled" : null;
 }
@@ -4377,15 +4386,15 @@ const BARS = () => U()==="kg" ? [[20,"20"],[15,"15"],[10,"EZ 10"],[0,"None"]] : 
 function defaultBar(name){ name=name??document.getElementById("exName").value; const k=barKind(name); if(k==="sled") return sledBase(name); const ez=k==="ez"; return U()==="kg" ? (ez?10:20) : (ez?25:45); }
 const curBar = () => plateBarW ?? defaultBar();
 const sideSum = () => Math.round(PLATES().reduce((a,p)=>a+p*(plateCnt[p]||0),0)*100)/100;
-function plateTotal(){ return Math.round((curBar() + 2*sideSum())*100)/100; }
-function perSide(total, bw){   // plates per side for a total
-  let left=(total-bw)/2; if(left<0) return null; const out=[];
+function plateTotal(){ return Math.round((curBar() + plateSides()*sideSum())*100)/100; }
+function perSide(total, bw, sides=2){   // plates per side (or on the one end) for a total
+  let left=(total-bw)/sides; if(left<0) return null; const out=[];
   for(const p of PLATES()){ const n=Math.floor((left+1e-9)/p); if(n){ out.push([p,n]); left-=n*p; } }
-  return {out, off: Math.round(left*2*100)/100};
+  return {out, off: Math.round(left*sides*100)/100};
 }
 function platesFromW(){   // match the plates to whatever total is in the box (prefill, typing, ±)
   const w=Number(document.getElementById("wIn").value)||0; plateCnt={};
-  const r = w>curBar() ? perSide(w, curBar()) : null; if(r) r.out.forEach(([p,n])=>plateCnt[p]=n);
+  const r = w>curBar() ? perSide(w, curBar(), plateSides()) : null; if(r) r.out.forEach(([p,n])=>plateCnt[p]=n);
 }
 function setTotal(){ const i=document.getElementById("wIn"); i.value = sideSum()>0 || curBar()>0 ? plateTotal() : ""; }
 function plateAdd(p,d){ plateCnt[p]=Math.max(0,Math.min(12,(plateCnt[p]||0)+d)); setTotal(); renderPlates(); }
@@ -4399,15 +4408,16 @@ function renderPlates(){
     box.classList.toggle("hide",!machineish); if(machineish) box.innerHTML=`<div class="hint" style="margin:0">Does this one load with plates? <button type="button" class="linkbtn" onclick="setPlateEx(true)">Count the plates for me</button></div>`; return; }
   box.classList.remove("hide");
   if(kind==="fixed"){ box.innerHTML=`<label class="l" style="margin:0">Fixed-weight bar</label><div class="hint" style="margin-top:2px">Log the number on the bar, no math needed. These usually go up in ${U()==="kg"?"5 kg":"10 lb"} steps, so that's how the app progresses you.</div><button type="button" class="linkbtn" style="margin-top:8px" onclick="setFixedBar(false)">Actually it takes plates</button>`; return; }
-  const u=U(), bw=curBar(), w=Number(document.getElementById("wIn").value)||0, side=sideSum(), sled=kind==="sled";
+  const u=U(), bw=curBar(), w=Number(document.getElementById("wIn").value)||0, side=sideSum(), sled=kind==="sled", one=sled&&plateSides(name)===1;
   const exact = !w || Math.abs(plateTotal()-w)<0.01;
   const used=PLATES().filter(p=>plateCnt[p]);
   box.innerHTML=`<label class="l" style="margin:0">${sled?"How much is loaded?":"How much weight is on the bar?"}</label>
-    <div class="hint" style="margin-top:2px">Tap the plates on <b>one side</b>. We'll double it${sled?(bw?` and add the ${fmtW(bw)} ${u} sled`:""):" and add the bar"}.</div>
+    <div class="hint" style="margin-top:2px">${one ? `Tap the plates you load${bw?`. We'll add the ${fmtW(bw)} ${u} sled`:""}.` : `Tap the plates on <b>one side</b>. We'll double it${sled?(bw?` and add the ${fmtW(bw)} ${u} sled`:""):" and add the bar"}.`}</div>
+    ${sled ? `<div class="bars">Loads on:<button type="button" class="${one?"":"on"}" onclick="setLoadEnds(false)">Both sides</button><button type="button" class="${one?"on":""}" onclick="setLoadEnds(true)">One end</button></div>` : ""}
     ${sled ? `<div class="bars">Count the sled? <input type="number" inputmode="decimal" min="0" max="500" step="5" value="${bw||""}" placeholder="0" aria-label="Sled or base weight" style="width:84px;height:36px;border-radius:10px;padding:0 10px" onchange="setSledBase(this.value)"> ${u} <span class="muted">· 0 = plates only</span></div>`
       : `<div class="bars">Bar:${BARS().map(([v,l])=>`<button type="button" class="${v===bw?"on":""}" onclick="plateBar(${v})">${l}</button>`).join("")}</div>`}
     <div class="pg">${PLATES().map(p=>`<div class="pt ${plateCnt[p]?"on":""}"><div class="pw">${p}</div><div class="pc"><button type="button" aria-label="One less ${p}" onclick="plateAdd(${p},-1)">−</button><b>${plateCnt[p]||0}</b><button type="button" aria-label="One more ${p}" onclick="plateAdd(${p},1)">+</button></div></div>`).join("")}</div>
-    <div class="tot">${used.length ? `${used.map(p=>plateCnt[p]>1?`${plateCnt[p]}×${p}`:p).join(" + ")} each side${bw?` + ${fmtW(bw)} ${sled?"sled":"bar"}`:""} = <b style="font-size:18px">${fmtW(plateTotal())} ${u}</b>` : sled ? `No plates yet` : `Just the bar: <b style="font-size:18px">${fmtW(bw)} ${u}</b>`}
+    <div class="tot">${used.length ? `${used.map(p=>plateCnt[p]>1?`${plateCnt[p]}×${p}`:p).join(" + ")}${one?"":" each side"}${bw?` + ${fmtW(bw)} ${sled?"sled":"bar"}`:""} = <b style="font-size:18px">${fmtW(plateTotal())} ${u}</b>` : sled ? `No plates yet` : `Just the bar: <b style="font-size:18px">${fmtW(bw)} ${u}</b>`}
     ${!exact ? `<div class="muted" style="margin-top:4px">You typed ${fmtW(w)} ${u}. Closest with these plates is ${fmtW(plateTotal())}. Your typed weight is what gets logged.</div>` : ""}
     ${used.length ? ` <button type="button" class="linkbtn" style="margin-left:6px" onclick="plateClear()">Clear</button>` : ""}</div>
     <div class="hint" style="margin-top:10px">${sled ? `Not a plate-loaded machine? <button type="button" class="linkbtn" onclick="setPlateEx(false)">Turn off the plate counter</button>` : `Using a fixed-weight barbell (no plates)? <button type="button" class="linkbtn" onclick="setFixedBar(true)">Mark it as fixed</button>`}</div>`;
@@ -4592,7 +4602,7 @@ function changeUnits(v){
       if(typeof o.dist==="number"){ o.dist=Math.round(o.dist*g*100)/100; ch=true; }
       if(typeof o.spd==="number"){ o.spd=Math.round(o.spd*g*10)/10; ch=true; } return o; }); });
     if(ch && store(KEYS.cardio, C)) cardio=C; }
-  if(profile.plateEx){ const P={}; Object.keys(profile.plateEx).forEach(k=>P[k]=profile.plateEx[k].off?{off:true}:{base:rnd(profile.plateEx[k].base||0)}); profile.plateEx=P; }
+  if(profile.plateEx){ const P={}; Object.keys(profile.plateEx).forEach(k=>P[k]=profile.plateEx[k].off?{off:true}:{base:rnd(profile.plateEx[k].base||0), ...("one" in profile.plateEx[k]?{one:!!profile.plateEx[k].one}:{})}); profile.plateEx=P; }
   if(profile.maxes){ const M={}; Object.keys(profile.maxes).forEach(k=>M[k]={...profile.maxes[k], w:rnd(profile.maxes[k].w)}); profile.maxes=M; }
   profile.units=v; store(KEYS.profile,profile);
   applyUnits(); syncFuelInputs(); renderSettings(); toast("Switched to "+v);
@@ -4728,7 +4738,7 @@ function applyBackup(d){
       if(typeof e.updatedAt==="string") o.updatedAt=e.updatedAt.slice(0,40);
       L[k]=o; });
     const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length){ X[k]={split:(v&&v.split)||null, entries:es}; if(v && (v.kind==="heavy"||v.kind==="volume")) X[k].kind=v.kind; } });
-    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), weights:cleanWeights(d.profile.weights), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), plateEx:(()=>{ const o={}, P=d.profile.plateEx; if(P && typeof P==="object") Object.keys(P).slice(0,100).forEach(k=>{ const v=P[k]; if(k.length<=60 && v && typeof v==="object") o[k] = v.off ? {off:true} : {base:Math.max(0,Math.min(500,Number(v.base)||0))}; }); return o; })(), exNotes:(()=>{ const o={}, N=d.profile.exNotes; if(N && typeof N==="object") Object.keys(N).slice(0,200).forEach(k=>{ if(k.length<=60 && typeof N[k]==="string" && N[k].trim()) o[k]=N[k].slice(0,140); }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
+    const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), weights:cleanWeights(d.profile.weights), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), plateEx:(()=>{ const o={}, P=d.profile.plateEx; if(P && typeof P==="object") Object.keys(P).slice(0,100).forEach(k=>{ const v=P[k]; if(k.length<=60 && v && typeof v==="object") o[k] = v.off ? {off:true} : {base:Math.max(0,Math.min(500,Number(v.base)||0)), ...("one" in v?{one:!!v.one}:{})}; }); return o; })(), exNotes:(()=>{ const o={}, N=d.profile.exNotes; if(N && typeof N==="object") Object.keys(N).slice(0,200).forEach(k=>{ if(k.length<=60 && typeof N[k]==="string" && N[k].trim()) o[k]=N[k].slice(0,140); }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
           if(Array.isArray(f.which)) { const w=f.which.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); if(w.length) o.which=w; }
           if(typeof f.drop==="string") o.drop=f.drop.slice(0,60); if(typeof f.note==="string" && f.note.trim()) o.note=f.note.slice(0,300); if(f.fromNote) o.fromNote=true;
