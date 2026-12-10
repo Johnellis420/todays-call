@@ -975,7 +975,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.52.2";
+const APP_VERSION = "1.52.3";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2384,10 +2384,12 @@ function buildPlan(date, split, call){
     let prog=null, heavyRef=null;
     if(p.mine && call!=="comp" && st && name===orig){
       const ss=sessions(name).filter(s=>s.date<date && !deloadOn(s.date)), lastS=ss[ss.length-1]||st.last;
-      const vol=[...ss].reverse().find(s=>!(s.top.w>0 && s.top.r<8));
-      const low = x => x.top.w>0 && x.top.r<8 && !isAssisted(name);
-      const ref = !low(lastS) ? lastS : (vol && dayDiff(vol.date,date)<=42 ? vol : null);
-      if(ref){ prog = isAssisted(name) ? assistProg(ref.top, fb && fb.feel) : progression(ref.top, fb && fb.feel); if(ref!==lastS) prog.note+=` (from your last volume day, ${nice(ref.date)})`; }
+      // A session's volume work = its heaviest set with 8+ reps, so one heavy single (205×1) next to 155×12 sets
+      // still counts as a volume session and progresses from the 155×12.
+      const volTop = x => { if(!(x.top.w>0) || isAssisted(name)) return x.top; const v=x.sets.filter(e=>e.r>=8); return v.length ? v.reduce((a,e)=>(e.w>a.w||(e.w===a.w&&e.r>a.r))?e:a, v[0]) : null; };
+      const vol=[...ss].reverse().find(s=>volTop(s));
+      const ref = volTop(lastS) ? lastS : (vol && dayDiff(vol.date,date)<=42 ? vol : null);
+      if(ref){ const t=volTop(ref); prog = isAssisted(name) ? assistProg(t, fb && fb.feel) : progression(t, fb && fb.feel); if(ref!==lastS) prog.note+=` (from your last volume day, ${nice(ref.date)})`; }
       else heavyRef={top:lastS.top, e1:lastS.best};
     }
     if(prog && dl){ const t=st.last.top; prog={w:t.w, reps:t.r, note: t.w>0 ? `Deload: same ${wDisp(name,t.w)}, fewer sets. Leave 3+ reps in the tank.` : "Deload: fewer sets, leave 3+ reps in the tank."}; }

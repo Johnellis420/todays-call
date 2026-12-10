@@ -54,3 +54,13 @@ def test_lighter_than_the_heavy_set_even_with_a_stronger_older_session(page):
       return {w:it.w, txt:it.txt.replace(/<[^>]+>/g,' ')}; })()""")
     assert it["w"] <= 155, it          # about 145 for 8-10, never above the 170 heavy set
     assert "Last time was heavy (170×5)" in it["txt"]
+
+
+def test_one_heavy_single_doesnt_hide_the_volume_sets(page):
+    """John, Dec 7: Close Grip Bench 205x1, then 155x12 x2. The next volume day builds from 155x12, not an old 195x8."""
+    finish_setup(page)
+    page.evaluate(SEED % """L(9,[['Close Grip Bench',195,8]]);
+      lifts[shift(localDate(new Date()),-3)]={split:'Lower', entries:[{id:'s1',name:'Close Grip Bench',w:205,r:1,s:1},{id:'s2',name:'Close Grip Bench',w:155,r:12,s:2}]};""")
+    it = item(page, "Close Grip Bench")
+    assert it["w"] == 155 and it["reps"] == 13, it
+    assert "from your last volume day" not in it["txt"]
