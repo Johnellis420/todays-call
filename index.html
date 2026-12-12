@@ -389,6 +389,8 @@
   .ordbar{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 10px}
   .ordb{border:1px solid var(--line);background:var(--panel2);color:var(--text);font:600 13px var(--ui);border-radius:999px;padding:7px 12px;cursor:pointer}
   .ordb.on{background:var(--ok-ink);color:var(--on-ok);border-color:var(--ok-ink)}
+  .shbar{background:color-mix(in srgb,var(--hyper) 14%,transparent);color:var(--text);border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14px;line-height:1.35}
+  .shbar .linkbtn{min-height:0;padding:0 2px;font-size:14px}
   .ordb.freak{border-color:var(--bd-purple);background:var(--tint-purple);color:var(--purple-ink)}
   .bcard.frkc{border-color:var(--bd-purple);background:linear-gradient(180deg,var(--tint-purple),var(--panel) 70%)}
   .frkb{display:flex;flex-direction:column;gap:8px;margin-top:16px}.frkb .btn{margin:0}
@@ -633,6 +635,7 @@
     <button type="button" class="grow" onclick="openSheet('shWeek')"><span class="gi" style="background:var(--rest)">📅</span><span class="gt"><b>Your week</b><small id="moreWeek">Plan, days off and why each day</small></span><span class="chev" aria-hidden="true">›</span></button>
     <button type="button" class="grow" onclick="openSheet('shCardio')"><span class="gi" style="background:var(--ok)">🏃</span><span class="gt"><b>Cardio</b><small id="moreCardio">Today and your weekly minutes</small></span><span class="chev" aria-hidden="true">›</span></button>
     <button type="button" class="grow" onclick="openSheet('shFuel')"><span class="gi" style="background:var(--accent)">🍽</span><span class="gt"><b>Fuel timing</b><small id="moreFuel">When to eat around your lift</small></span><span class="chev" aria-hidden="true">›</span></button>
+    <button type="button" class="grow" onclick="openShare()"><span class="gi" style="background:var(--hyper)">👯</span><span class="gt"><b>Workout with someone</b><small id="moreShare">Share today's workout, or use one sent to you</small></span><span class="chev" aria-hidden="true">›</span></button>
     <button type="button" class="grow" onclick="openSheet('shDid')"><span class="gi" style="background:var(--purple)">✓</span><span class="gt"><b>What did you train?</b><small>Only needed if you didn't log sets</small></span><span class="chev" aria-hidden="true">›</span></button>
   </div>
 </section>
@@ -961,6 +964,10 @@
   </div>
   </div>
 </div></div>
+<div class="sheet hide" id="shShare" role="dialog" aria-modal="true" aria-labelledby="shShareT" onclick="if(event.target===this) closeSheet()"><div class="sbox">
+  <div class="shead"><span></span><b id="shShareT">Workout with someone</b><button type="button" class="sdone" onclick="closeSheet()">Done</button></div>
+  <div class="sbody"><div id="shareBody"></div></div>
+</div></div>
 <div class="sheet hide" id="shDid" role="dialog" aria-modal="true" aria-labelledby="shDidT" onclick="if(event.target===this) closeSheet()"><div class="sbox">
   <div class="shead"><span></span><b id="shDidT">What did you train?</b><button type="button" class="sdone" onclick="closeSheet()">Done</button></div>
   <div class="sbody">
@@ -975,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.53.1";
+const APP_VERSION = "1.54.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2144,7 +2151,7 @@ function isCompound(name){
 // Your plan for a split day = what you actually did the last time you trained it, in that order.
 // Anything else you've done on that split day (last 8 sessions) becomes a swap suggestion.
 function userList(split, before){
-  let days=Object.keys(lifts).filter(d=>d<before && liftEntries(d).length && splitOfDate(d)===split).sort().reverse();
+  let days=Object.keys(lifts).filter(d=>d<before && liftEntries(d).length && splitOfDate(d)===split && !(lifts[d] && lifts[d].shared)).sort().reverse();
   if(days.some(d=>!deloadOn(d))) days=days.filter(d=>!deloadOn(d));
   days=days.slice(0,8);
   if(!days.length) return {list:null, n:0, pool:[]};
@@ -2365,15 +2372,25 @@ function gapFill(split, date, call, names, pool, fb){
   });
   return out;
 }
+function sharedPlan(sh, date){
+  const conv = w => sh.u===U() ? w : (U()==="kg" ? w/2.20462 : w*2.20462);
+  const names=sh.i.map(x=>x.n), sets={}, his={}, r=[];
+  sh.i.forEach(x=>{ sets[x.n]=x.s; if(x.e>0) his[x.n]=conv(x.e); });
+  names.forEach(n=>{ const st=recentStats(n,date); if(st && st.e1>0 && his[n] && !isAssisted(n)) r.push(st.e1/his[n]); });
+  r.sort((a,b)=>a-b);
+  const ratio = r.length ? Math.max(0.2, Math.min(1.6, r[Math.floor((r.length-1)/2)])) : null;
+  return {names, mine:true, n:0, pool:[], shared:sh, shareSets:sets, hisE1:his, ratio, ratioN:r.length, last:null, fb:null};
+}
 function buildPlan(date, split, call){
-  const p=planList(split, call, date), dl=deloadOf(date);
+  const sh=sharedOn(date), useSh=!!(sh && sh.as===split); if(useSh) call=sh.c;
+  const p = useSh ? sharedPlan(sh, date) : planList(split, call, date), dl=deloadOf(date);
   if(dl){ p.fbKeep=p.fb; p.fb=null; if(p.added){ p.names=p.names.filter(n=>n!==p.added); p.added=null; } }
   const fb=p.fb, N=p.names.length, half=Math.ceil(N/2);
-  const gaps=gapFill(split, date, call, p.names.map(n=>resolveName(n,date,p.mine)), [...(p.pool||[])], fb), gapWhy={};
+  const gaps=useSh ? [] : gapFill(split, date, call, p.names.map(n=>resolveName(n,date,p.mine)), [...(p.pool||[])], fb), gapWhy={};
   if(gaps.length){ gaps.forEach(g=>gapWhy[g.name]=g.why); p.names=[...p.names, ...gaps.map(g=>g.name)]; }
   const mk=(names, cap)=>names.map((orig,idx)=>{
     const name=resolveName(orig, date, p.mine);
-    let ts = p.mine ? typicalSets(name, date) : null;
+    let ts = p.shareSets && p.shareSets[orig]!=null ? p.shareSets[orig] : p.mine ? typicalSets(name, date) : null;
     if(p.added && orig===p.added && !ts) ts=3;
     if(gapWhy[orig] && !ts) ts = call==="comp" ? 2 : 3;
     const picked = fb && (fb.which||[]).length ? fb.which.some(w=>sameEx(w,orig)||sameEx(w,name)) : null;   // your picks, or the app's default
@@ -2421,6 +2438,9 @@ function buildPlan(date, split, call){
     } else if(!isAssisted(name) && (rel=relatedStats(name, date))){
       w=wFor(rel.e1, rx.reps, rx.rir);
       txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from your ${rel.from}${rel.why?`. ${rel.why}`:""}${rel.why?" Treat":", so treat"} set 1 as a feeler and adjust.</div>`;
+    } else if(p.ratio && p.hisE1 && p.hisE1[orig] && name===orig && !isAssisted(name)){
+      w=wFor(p.hisE1[orig]*p.ratio, rx.reps, rx.rir);
+      txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from how your ${p.ratioN} shared lift${p.ratioN>1?"s":""} compare, so treat set 1 as a feeler and adjust.</div>`;
     } else if(/plank|hollow|wall sit/i.test(name)){
       bw=true; txt=`${rx.sets} × <b>30–60 sec</b> holds. Stop a few seconds before your form breaks.`;
     } else if(/dead bug|hanging (knee|leg) raise|leg raise|ab wheel|rollout|decline crunch|^crunch|sit-?up|mountain climber|push-?up|pull-?up|chin-?up|bodyweight/i.test(name) && !/weighted|cable|machine/i.test(name)){
@@ -2435,7 +2455,7 @@ function buildPlan(date, split, call){
     return {name, orig, rx, w, w2, bw, txt, st};
   });
   let names=p.names, items=mk(names, null), fit=null, capOut=null;
-  const B=liftBudget(call);
+  const B=useSh ? 0 : liftBudget(call);
   if(B && !dl){
     let est=estMinutes(items, call), cap={}, cappedSet=new Set(), dropped=[];
     const over=()=>est>B*1.1;
@@ -3879,16 +3899,20 @@ function setFb(date, key, v){
 let currentPlan=null;
 function renderPlan(a){
   const el=document.getElementById("planCard");
+  if(!a && sharedOn(form.date)) a={split:sharedOn(form.date).as, call:sharedOn(form.date).c};   // a shared workout shows even before you check in
   if(!a){ el.innerHTML=""; currentPlan=null; return; }
   let call=a.call;
+  const sh=sharedOn(form.date), useSh=!!(sh && sh.as===a.split);
   if(call==="rest"){
-    if(!showAnyway){ el.innerHTML=`<div class="card plan"><div class="row"><span class="muted" style="font-size:14px">No workout planned today.</span><button class="linkbtn" onclick="showAnyway=true;renderCall()">Train anyway →</button></div></div>`; currentPlan=null; return; }
+    if(!showAnyway && !useSh){ el.innerHTML=`<div class="card plan"><div class="row"><span class="muted" style="font-size:14px">No workout planned today.</span><button class="linkbtn" onclick="showAnyway=true;renderCall()">Train anyway →</button></div></div>`; currentPlan=null; return; }
     call="hyper";
   }
+  if(useSh) call=sh.c;
   const plan=buildPlan(form.date, a.split, isLightDay(a.split) ? "hyper" : call);   // abs don't get a heavy top set; the cardio block carries the heavy/easy call
   const done=new Set(liftEntries(form.date).map(e=>e.name.toLowerCase()));
   const doneAs={}; liftEntries(form.date).forEach(e=>{ if(e.forPlan) doneAs[e.forPlan.toLowerCase()]=e.name; });
-  const src = isCardioOnly(a.split) ? "" : plan.mine ? (plan.trimmed ? `Heavy day: your main lifts from last ${esc(a.split)} day (${nice(plan.last)}), trimmed down. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `What you did last ${esc(a.split)} day (${nice(plan.last)}). Anything you add or drop carries into next time.`)
+  const src = useSh ? `Shared workout${sh.from?` from ${esc(sh.from)}`:""}: their ${esc(sh.t)} day, same exercises and sets. The weights are yours: from your own logs${plan.ratio?`, or estimated from how your ${plan.ratioN} shared lift${plan.ratioN>1?"s":""} compare`:""}. It counts as your ${esc(a.split)} day; your own ${esc(a.split)} plan comes back next time.`
+    : isCardioOnly(a.split) ? "" : plan.mine ? (plan.trimmed ? `Heavy day: your main lifts from last ${esc(a.split)} day (${nice(plan.last)}), trimmed down. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `What you did last ${esc(a.split)} day (${nice(plan.last)}). Anything you add or drop carries into next time.`)
     : plan.routine ? (plan.trimmed ? `Heavy day from your routine: main lifts first. The other ${plan.trimmed} are under ⇄ Swap if you have gas left.` : `From your routine. Once you log this day, the plan follows what you actually did.`)
     : `Starter template. Once you log ${/^[aeiou]/i.test(a.split)?"an":"a"} ${esc(a.split)} session, the plan becomes what you actually did.`;
   const anyMissing=plan.items.some(i=>!i.st);
@@ -3896,7 +3920,8 @@ function renderPlan(a){
   const noStretch = call==="comp" ? [] : ["chest","back","biceps","triceps","hams","quads"].filter(m=>{ const ex=plan.items.filter(it=>primaryMus(it.name).includes(m)); return ex.length>=2 && !ex.some(it=>isStretch(it.name)); });
   const stretchSug = m => ({chest:"Cable Fly or Incline DB Fly", back:"DB Pullover or Straight-Arm Pulldown", biceps:"Incline DB Curl or Bayesian Cable Curl", triceps:"Overhead Tricep Extension", hams:"Seated Leg Curl or a Romanian Deadlift", quads:"DB Bulgarian Split Squat"})[m];
   el.innerHTML=`<div class="card plan">
-    <label class="l">${a.call==="rest"?"Light session":isCardioDay(a.split)?(call==="comp"?"Hard cardio day":"Steady cardio day"):isLightDay(a.split)?"Abs day":call==="comp"?"Heavy session":"Volume session"} · ${esc(a.split)}</label>
+    ${useSh?`<div class="shbar">👯 ${sh.from?esc(sh.from)+"'s":"Shared"} <b>${esc(sh.t)}</b> workout · counts as your ${esc(a.split)} day <button type="button" class="linkbtn" onclick="openShare()">Change</button></div>`:""}
+    <label class="l">${useSh?(call==="comp"?"Heavy session":"Volume session"):a.call==="rest"?"Light session":isCardioDay(a.split)?(call==="comp"?"Hard cardio day":"Steady cardio day"):isLightDay(a.split)?"Abs day":call==="comp"?"Heavy session":"Volume session"} · ${esc(a.split)}</label>
     ${timeLine(form.date)}
     <details class="pnotes"><summary>About this plan</summary>
     <div class="src">${src}</div>${plan.fit?`<div class="src" style="margin-top:-4px">⏱ About ${plan.fit.est} min of lifting${plan.fit.capped||plan.fit.dropped.length?`, sized for your ${profile.sessMin}-min session`:""}${plan.fit.capped?`: fewer sets on ${plan.fit.capped} exercise${plan.fit.capped===1?"":"s"}`:""}${plan.fit.dropped.length?`${plan.fit.capped?",":":"} ${esc(plan.fit.dropped.join(", "))} moved to ⇄ Swap`:""}.${profile.warmIn===false?" Warm up first.":""}</div>`:""}${plan.deload?`<div class="src" style="color:var(--rest-ink);margin-top:-4px">🔋 Deload week, day ${plan.deload.day}: about 60% of your usual sets, same weights.</div>`:""}${plan.fbNote?`<div class="src" style="color:var(--hyper-ink);margin-top:-4px">${esc(plan.fbNote)}</div>`:""}${plan.fb && plan.fb.note?`<div class="src" style="margin-top:-4px">📝 Your note from last time: “${esc(plan.fb.note)}”</div>`:""}
@@ -4010,6 +4035,104 @@ function addSearch(q){
   const t=tidyName(q), exact=hits.some(n=>n.toLowerCase()===t.toLowerCase());
   el.innerHTML = hits.map(n=>`<button type="button" class="${hasEq(n)?"":"na"}" onclick="addToPlan('${jsq(n)}')">${esc(n)}<small>${esc(MUS_LABEL[primaryMus(n)[0]]||"")}${EX[n]?"":" · you've logged this"}</small></button>`).join("")
     + (!exact && t.length>=3 ? `<button type="button" onclick="addToPlan('${jsq(t)}')">＋ Add “${esc(t)}”<small>your own name</small></button>` : "");
+}
+/* ===== Workout with someone: send today's plan as a link. The other person's app keeps the exercises and sets,
+   sizes the weights to THEM (their own logs, a related lift, or how your shared lifts compare), and counts it as
+   their closest split day so their week re-plans around it. Their own plan for that day isn't replaced next time. */
+const dayShared = () => (prefs.dayShared && typeof prefs.dayShared==="object") ? prefs.dayShared : {};
+const sharedOn = d => { const x=dayShared()[d]; return x && Array.isArray(x.i) && x.i.length && x.as ? x : null; };
+const b64uEnc = str => btoa(unescape(encodeURIComponent(str))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+function b64uDec(x){ x=x.replace(/-/g,"+").replace(/_/g,"/"); while(x.length%4) x+="="; return decodeURIComponent(escape(atob(x))); }
+function cleanShared(d){
+  if(!d || typeof d!=="object" || !Array.isArray(d.i)) return null;
+  const i=d.i.filter(x=>x && typeof x.n==="string" && x.n.trim()).slice(0,15).map(x=>({n:x.n.trim().slice(0,60), s:Math.max(1,Math.min(8,Math.round(Number(x.s)||3))), e:Math.max(0,Math.min(3000,Math.round(Number(x.e)||0)))}));
+  if(!i.length) return null;
+  const o={t:String(d.t||"Shared workout").slice(0,40), c:d.c==="comp"?"comp":"hyper", u:d.u==="kg"?"kg":"lb", i};
+  if(typeof d.from==="string" && d.from.trim()) o.from=d.from.trim().slice(0,30);
+  if(typeof d.as==="string") o.as=d.as.slice(0,30);
+  return o;
+}
+function parseShared(txt){
+  const m=String(txt||"").match(/[#&?]w=([A-Za-z0-9_-]{8,8000})/); if(!m) return null;
+  try{ return cleanShared(JSON.parse(b64uDec(m[1]))); }catch(_){ return null; }
+}
+function sharePayload(){
+  const P=currentPlan; if(!P || !P.items || !P.items.length) return null;
+  const o={v:1, t:P.split, c:P.call==="comp"?"comp":"hyper", u:U(),
+    i:P.items.slice(0,15).map(it=>({n:it.name, s: it.rx ? (it.rx.kind==="top" ? (it.rx.back||2)+1 : it.rx.sets) : 3, e: it.st && it.st.e1>0 ? Math.round(it.st.e1) : 0}))};
+  if(prefs.shareName) o.from=prefs.shareName;
+  return o;
+}
+const shareLink = () => { const p=sharePayload(); return p ? location.origin+location.pathname+"#w="+b64uEnc(JSON.stringify(p)) : ""; };
+let shareDraft="", shareShown="";
+async function shareWorkout(){
+  const url=shareLink(); if(!url){ toast("No workout planned today to share"); return; }
+  const text=`Lift with me: ${currentPlan.split} (${currentPlan.items.length} exercises). In Today's Call, tap "Workout with someone" and paste this link. It sets the weights to you.`;
+  try{ if(navigator.share){ await navigator.share({title:"Today's workout", text, url}); return; } }catch(e){ if(e && e.name==="AbortError") return; }
+  try{ await navigator.clipboard.writeText(text+"\n"+url); toast("Copied. Paste it in a text"); }catch(_){ shareShown=url; renderShareSheet(); }
+}
+// Their split day that trains the most of the same muscles (ties go to the day they had planned).
+function bestSplitFor(items, date){
+  const mus=new Map(); items.forEach(x=>primaryMus(x.n).forEach(k=>mus.set(k,(mus.get(k)||0)+x.s)));
+  const plan=plannedSplit(date), S=[plan, ...SPLIT().filter(x=>x!==plan)].filter(sp=>SPLIT().includes(sp) && !isCardioDay(sp));
+  let best=S[0]||SPLIT()[0], score=-1;
+  S.forEach(sp=>{ const m=splitMuscles(sp); let sc=0; mus.forEach((v,k)=>{ if(m.has(k)) sc+=v; }); if(sc>score){ score=sc; best=sp; } });
+  return best;
+}
+function saveShared(date, v){
+  const S={...dayShared()}, keep=shift(localDate(new Date()),-14); Object.keys(S).forEach(k=>{ if(k<keep) delete S[k]; });
+  if(v) S[date]=v; else delete S[date];
+  const P={...dayPlan()}; if(v) P[date]=v.as; else delete P[date];
+  const O={...dayOrder()}; delete O[date];
+  prefs={...prefs, dayShared:S, dayPlan:P, dayOrder:O}; store(KEYS.prefs, prefs);
+  if(lifts[date] && !Array.isArray(lifts[date]) && liftEntries(date).length){
+    const L={...lifts, [date]:{...lifts[date]}}; if(v){ L[date].split=v.as; L[date].shared=true; } else delete L[date].shared; if(store(KEYS.lifts,L)) lifts=L; }
+}
+function useShared(txt){
+  const sh=parseShared(txt); if(!sh){ toast("That doesn't look like a workout link. Copy the whole link and try again"); return false; }
+  const today=localDate(new Date()); form.date=today;
+  const as=bestSplitFor(sh.i, today); delete sh.as;
+  saveShared(today, {...sh, as}); shareDraft=""; try{ localStorage.removeItem("tc.pendingShare"); }catch(_){}
+  showAnyway=true; closeSheet(); showView("today"); renderCall();
+  toast(`${sh.from?sh.from+"'s":"Shared"} ${sh.t} workout is today's plan. Counts as your ${as} day`);
+  return true;
+}
+function setSharedAs(sp){ const d=localDate(new Date()), x=sharedOn(d); if(!x || !SPLIT().includes(sp)) return; saveShared(d, {...x, as:sp}); renderShareSheet(); renderCall(); toast(`Counts as your ${sp} day`); }
+function stopShared(){ const d=localDate(new Date()); if(!sharedOn(d)) return; saveShared(d, null); renderShareSheet(); renderCall(); toast("Back to your own plan"); }
+async function pasteShare(){ try{ const t=await navigator.clipboard.readText(); const el=document.getElementById("shareIn"); if(el) el.value=t; shareDraft=t; if(parseShared(t)) useShared(t); else toast("No workout link on the clipboard"); }catch(_){ toast("Long-press the box and tap Paste"); } }
+function openShare(){ renderShareSheet(); openSheet("shShare"); }
+function renderShareSheet(){
+  const el=document.getElementById("shareBody"); if(!el) return;
+  const today=localDate(new Date()), sh=profile && sharedOn(today);
+  if(!profile){
+    el.innerHTML=`<div class="card"><label class="l">Someone sent you a workout</label><div class="hint" style="margin-top:4px"><b>Already use Today's Call from your Home Screen?</b> Open it there, tap <b>Workout with someone</b>, and paste the link. (Phones keep a Home Screen app's data apart from the browser's.)</div>
+      <button type="button" class="btn" style="margin-top:10px" onclick="navigator.clipboard&&navigator.clipboard.writeText(localStorage.getItem('tc.pendingShare')||'').then(()=>toast('Link copied'),()=>toast('Copy the link from your text instead'))">Copy the link</button>
+      <div class="hint" style="margin-top:12px"><b>New here?</b> Tap Done and set up. The workout will be waiting for you after.</div></div>`;
+    return;
+  }
+  const ok=SPLIT().filter(x=>!isCardioDay(x));
+  el.innerHTML=`${sh?`<div class="card"><label class="l">Today: ${sh.from?esc(sh.from)+"'s":"a shared"} ${esc(sh.t)} workout</label>
+      <div class="hint" style="margin-top:2px">${sh.i.length} exercises, weights set to you. It counts as your <b>${esc(sh.as)}</b> day, so your week re-plans around it. Your own ${esc(sh.as)} plan stays yours next time.</div>
+      <div class="l" style="margin-top:10px">Counts as</div><div class="chips">${ok.map(x=>`<button type="button" class="${x===sh.as?"on":""}" onclick="setSharedAs('${jsq(x)}')">${esc(x)}</button>`).join("")}</div>
+      <button type="button" class="linkbtn" style="margin-top:10px" onclick="stopShared()">Stop using it, go back to my plan</button></div>`:""}
+    <div class="card"><label class="l">Send today's workout</label>
+      <div class="hint" style="margin-top:2px">They get the same exercises and sets. Their app picks weights from their own logs, so nobody has to do the math.</div>
+      <div class="field" style="margin:10px 0 0"><label class="l" for="shareName">Your name <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">(so they know who it's from)</span></label>
+        <input type="text" id="shareName" maxlength="30" autocomplete="given-name" value="${esc(prefs.shareName||"")}" onchange="prefs={...prefs, shareName:this.value.trim().slice(0,30)};store(KEYS.prefs,prefs)"></div>
+      <button type="button" class="btn" style="margin-top:10px" ${currentPlan&&currentPlan.items.length?"":"disabled"} onclick="shareWorkout()">📤 Share today's workout</button>
+      ${currentPlan&&currentPlan.items.length?"":`<div class="hint">Check in first so there's a plan to share.</div>`}
+      ${shareShown?`<div class="hint" style="margin-top:8px;word-break:break-all">Copy this link and send it: ${esc(shareShown)}</div>`:""}</div>
+    <div class="card"><label class="l" for="shareIn">Got one from someone?</label>
+      <div class="hint" style="margin-top:2px">Copy the link from their text and paste it here.</div>
+      <textarea class="fbnote" id="shareIn" rows="3" placeholder="Paste the link" style="margin-top:8px" oninput="shareDraft=this.value">${esc(shareDraft)}</textarea>
+      <div class="row" style="gap:8px;margin-top:8px">${navigator.clipboard&&navigator.clipboard.readText?`<button type="button" class="btn ghost" onclick="pasteShare()">Paste</button>`:""}<button type="button" class="btn" onclick="useShared(document.getElementById('shareIn').value)">Use this workout</button></div></div>`;
+}
+function handleShareHash(){
+  if(!/[#&]w=/.test(location.hash)) return;
+  const url=location.href; try{ history.replaceState(null,"",location.pathname+location.search); }catch(_){}
+  if(!parseShared(url)){ toast("That workout link didn't come through whole. Ask them to send it again"); return; }
+  if(!profile){ try{ localStorage.setItem("tc.pendingShare", url); }catch(_){} openShare(); return; }
+  shareDraft=url; openShare();
 }
 const dayAdds = d => { const A=prefs.dayAdds; return (A && typeof A==="object" && Array.isArray(A[d])) ? A[d] : []; };
 function setDayAdds(d, list){
@@ -4272,7 +4395,7 @@ function bump(id,d){
 }
 function writeLifts(date, entries, msg){
   const next={...lifts};
-  if(entries.length){ next[date]={split:splitFor(date), entries}; const k=lifts[date] && lifts[date].kind; if(k) next[date].kind=k; } else delete next[date];
+  if(entries.length){ next[date]={split:splitFor(date), entries}; const k=lifts[date] && lifts[date].kind; if(k) next[date].kind=k; if((lifts[date] && lifts[date].shared) || sharedOn(date)) next[date].shared=true; } else delete next[date];
   if(store(KEYS.lifts, next)){ lifts=next; if(msg) toast(msg); }
   renderLifts(); checkBadges();
 }
@@ -4556,6 +4679,7 @@ function finishSetup(){
   draft=null; suStep=0; applyUnits(); syncFuelInputs(); showView("today");
   badgeState={earned:{}, init:false}; checkBadges();   // start fresh so the first workout gets celebrated
   openGuide(false, "You're set. Do your first check-in ☀️");
+  try{ const ps=localStorage.getItem("tc.pendingShare"); if(ps){ shareDraft=ps; localStorage.removeItem("tc.pendingShare"); } }catch(_){}
 }
 function stopWeekly(){ delete profile.weekdays; store(KEYS.profile,profile); renderSettings(); toast("Weekly schedule off. Your split rotates again"); }
 function renderSettings(){
@@ -4595,7 +4719,7 @@ function changeUnits(v){
   if(v===profile.units) return;
   const f = v==="kg" ? 1/2.2046 : 2.2046;
   const rnd = x => v==="kg" ? Math.round(x*f*4)/4 : Math.round(x*f*2)/2;
-  const next={}; Object.keys(lifts).forEach(d=>{ const es=liftEntries(d).map(e=>({...e, w: e.w>0 ? rnd(e.w) : 0})); const v0=lifts[d]; next[d]={split:(v0&&v0.split)||null, entries:es}; if(v0 && (v0.kind==="heavy"||v0.kind==="volume")) next[d].kind=v0.kind; });
+  const next={}; Object.keys(lifts).forEach(d=>{ const es=liftEntries(d).map(e=>({...e, w: e.w>0 ? rnd(e.w) : 0})); const v0=lifts[d]; next[d]={split:(v0&&v0.split)||null, entries:es}; if(v0 && (v0.kind==="heavy"||v0.kind==="volume")) next[d].kind=v0.kind; if(v0 && v0.shared) next[d].shared=true; });
   if(!store(KEYS.lifts,next)) return;
   lifts=next;
   { const L={...logs}; let ch=false; Object.keys(L).forEach(d=>{ if(typeof L[d].bw==="number"){ L[d]={...L[d], bw:Math.round(L[d].bw*f*10)/10}; ch=true; } }); if(ch && store(KEYS.logs,L)){ logs=L; form=fromLog(form.date); } }
@@ -4741,7 +4865,7 @@ function applyBackup(d){
       if(typeof e.kcal==="number" && e.kcal>=0 && e.kcal<20000) o.kcal=Math.round(e.kcal);
       if(typeof e.updatedAt==="string") o.updatedAt=e.updatedAt.slice(0,40);
       L[k]=o; });
-    const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length){ X[k]={split:(v&&v.split)||null, entries:es}; if(v && (v.kind==="heavy"||v.kind==="volume")) X[k].kind=v.kind; } });
+    const X={}; Object.keys(d.lifts||{}).filter(okDate).forEach(k=>{ const v=d.lifts[k]; const es=(Array.isArray(v)?v:(v&&v.entries)||[]).filter(e=>e&&typeof e.name==="string"&&typeof e.w==="number"&&typeof e.r==="number").map(e=>{ const o={id:String(e.id||Math.random().toString(36).slice(2)), name:String(e.name).slice(0,60), w:e.w, r:e.r, s:Number(e.s)||1}; if(typeof e.forPlan==="string") o.forPlan=e.forPlan.slice(0,60); if(typeof e.t==="number") o.t=e.t; return o; }); if(es.length){ X[k]={split:(v&&v.split)||null, entries:es}; if(v && (v.kind==="heavy"||v.kind==="volume")) X[k].kind=v.kind; if(v && v.shared===true) X[k].shared=true; } });
     const P = d.profile && Array.isArray(d.profile.split) ? {...d.profile, split:cleanSplit(d.profile.split), units:d.profile.units==="kg"?"kg":"lb", goal:GOALS[d.profile.goal]?d.profile.goal:"maintain", focus:focusOf(d.profile), exp:expOf(d.profile), sex:["male","female","na"].includes(d.profile.sex)?d.profile.sex:"na", cycle:cleanCycle(d.profile.cycle), equip:cleanEquip(d.profile.equip), weights:cleanWeights(d.profile.weights), swaps:cleanSwaps(d.profile.swaps), sleepNeed:(Number(d.profile.sleepNeed)>=4&&Number(d.profile.sleepNeed)<=11)?Number(d.profile.sleepNeed):DEFAULT_NEED, learn:d.profile.learn!==false, days:(Number(d.profile.days)>=2&&Number(d.profile.days)<=7)?Number(d.profile.days):undefined, sessMin:(Number(d.profile.sessMin)>=30&&Number(d.profile.sessMin)<=180)?Number(d.profile.sessMin):undefined, warmIn:d.profile.warmIn!==false, weekdays:(()=>{ const W=d.profile.weekdays; if(!W || typeof W!=="object") return undefined; const o={}; for(let w=0;w<7;w++){ const v=W[w]; o[w] = typeof v==="string" && v.length<=30 ? v : "rest"; } return o; })(), musMap:(()=>{ const o={}, M=d.profile.musMap; if(M && typeof M==="object") Object.keys(M).slice(0,300).forEach(k=>{ const v=M[k]; if(!v || typeof v!=="object" || k.length>60) return; if(v.skip) o[k]={skip:true}; else if(MUS_LABEL[v.p]) o[k]={p:v.p, h:Array.isArray(v.h)?v.h.filter(x=>MUS_LABEL[x]&&x!==v.p).slice(0,4):[]}; }); return o; })(), maxes:(()=>{ const o={}, M=d.profile.maxes; if(M && typeof M==="object") Object.keys(M).slice(0,200).forEach(k=>{ const v=M[k]; if(k.length<=60 && v && Number(v.w)>0 && Number(v.w)<=2000 && /^\d{4}-\d\d-\d\d$/.test(v.date)) o[k]={w:Number(v.w), date:v.date}; }); return o; })(), plateEx:(()=>{ const o={}, P=d.profile.plateEx; if(P && typeof P==="object") Object.keys(P).slice(0,100).forEach(k=>{ const v=P[k]; if(k.length<=60 && v && typeof v==="object") o[k] = v.off ? {off:true} : {base:Math.max(0,Math.min(500,Number(v.base)||0)), ...("one" in v?{one:!!v.one}:{})}; }); return o; })(), exNotes:(()=>{ const o={}, N=d.profile.exNotes; if(N && typeof N==="object") Object.keys(N).slice(0,200).forEach(k=>{ if(k.length<=60 && typeof N[k]==="string" && N[k].trim()) o[k]=N[k].slice(0,140); }); return o; })(), fixedBars:(()=>{ const o={}, F=d.profile.fixedBars; if(F && typeof F==="object") Object.keys(F).slice(0,100).forEach(k=>{ if(k.length<=60 && (F[k]===true||F[k]===false)) o[k]=F[k]; }); return o; })()} : profile;
     const FB={}; if(d.feedback && typeof d.feedback==="object") Object.keys(d.feedback).filter(okDate).forEach(k=>{ const f=d.feedback[k]; if(f && typeof f==="object"){ const o={}; if(FEEL.some(x=>x[0]===f.feel)) o.feel=f.feel; if(VOL.some(x=>x[0]===f.vol)) o.vol=f.vol; if(typeof f.split==="string") o.split=f.split.slice(0,30); if(o.vol==="moreEx" && MUS_LABEL[f.mus]){ o.mus=f.mus; if(SUB_LABEL[f.sub]) o.sub=f.sub; if(f.musPick) o.musPick=true; }
           if(Array.isArray(f.which)) { const w=f.which.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); if(w.length) o.which=w; }
@@ -4764,6 +4888,8 @@ function applyBackup(d){
       if(d.prefs.daySkips && typeof d.prefs.daySkips==="object"){ const o={}; Object.keys(d.prefs.daySkips).filter(okDate).forEach(k=>{ const v=d.prefs.daySkips[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,20); }); prefs.daySkips=o; } else delete prefs.daySkips;
       if(d.prefs.dayAdds && typeof d.prefs.dayAdds==="object"){ const o={}; Object.keys(d.prefs.dayAdds).filter(okDate).forEach(k=>{ const v=d.prefs.dayAdds[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,12); }); prefs.dayAdds=o; } else delete prefs.dayAdds;
       if(d.prefs.dayOrder && typeof d.prefs.dayOrder==="object"){ const o={}; Object.keys(d.prefs.dayOrder).filter(okDate).forEach(k=>{ const v=d.prefs.dayOrder[k]; if(Array.isArray(v)) o[k]=v.filter(x=>typeof x==="string").map(x=>x.slice(0,60)).slice(0,15); }); prefs.dayOrder=o; }
+      if(d.prefs.dayShared && typeof d.prefs.dayShared==="object"){ const o={}; Object.keys(d.prefs.dayShared).filter(okDate).slice(-20).forEach(k=>{ const v=cleanShared(d.prefs.dayShared[k]); if(v && v.as) o[k]=v; }); prefs.dayShared=o; }
+      if(typeof d.prefs.shareName==="string") prefs.shareName=d.prefs.shareName.slice(0,30);
       if(d.prefs.dayPlan && typeof d.prefs.dayPlan==="object"){ const o={}; Object.keys(d.prefs.dayPlan).filter(okDate).forEach(k=>{ const v=d.prefs.dayPlan[k]; if(typeof v==="string") o[k]=v.slice(0,30); }); prefs.dayPlan=o; }
       const dl=d.prefs.deload; if(dl && typeof dl==="object"){ const o={}; if(Array.isArray(dl.starts)) o.starts=dl.starts.filter(x=>okDate(String(x))).slice(-100); if(dl.ends && typeof dl.ends==="object"){ o.ends={}; Object.keys(dl.ends).forEach(k=>{ if(okDate(k) && okDate(String(dl.ends[k]))) o.ends[k]=dl.ends[k]; }); } if(okDate(String(dl.snooze||""))) o.snooze=dl.snooze; prefs.deload=o; }
       store(KEYS.prefs,prefs); }
@@ -4900,7 +5026,8 @@ form=fromLog(form.date);
 if(!storageOK || (()=>{ try{ localStorage.setItem("tc.test","1"); localStorage.removeItem("tc.test"); return false; }catch(_){ return true; } })())
   banner("This browser is blocking storage (private browsing?). Your entries won't be saved.");
 showView(profile ? "today" : "setup");
-syncBwProfile(); maybeGuide(true); autoStopStale(); syncTimerBar(); checkBadges();
+syncBwProfile(); maybeGuide(true); autoStopStale(); syncTimerBar(); checkBadges(); handleShareHash();
+window.addEventListener("hashchange", handleShareHash);
 document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible"){ autoStopStale(); syncTimerBar(); renderRest(); } });
 </script>
 </body>
