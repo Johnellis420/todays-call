@@ -982,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.54.1";
+const APP_VERSION = "1.54.2";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2010,6 +2010,8 @@ Object.assign(EX, {
   "Cable Glute Kickback":{eq:["cable"],alts:["Donkey Kick","Glute Bridge","Hip Thrust Machine"]},
   "Donkey Kick":{eq:[],alts:["Cable Glute Kickback","Glute Bridge","Single-Leg Glute Bridge"]},
   "Hip Abduction Machine":{eq:["machine"],alts:["Band Hip Abduction","Cable Pull-Through"]},
+  "Cable Hip Abduction":{eq:["cable"],alts:["Hip Abduction Machine","Band Hip Abduction"]},
+  "Side-Lying Hip Abduction":{eq:[],alts:["Band Hip Abduction","Hip Abduction Machine"]},
   "Band Hip Abduction":{eq:["bands"],alts:["Hip Abduction Machine","Glute Bridge"]},
   "Seated Calf Raise":{eq:["machine"],alts:["Calf Raise","DB Calf Raise"]},
   "DB Shrug":{eq:["dumbbell"],alts:["Barbell Shrug"]},
@@ -2351,9 +2353,12 @@ function orderAdjust(items, date){
 // planned for it today, and no day in the next 2 that focuses on it. Back and shoulder regions count too (lats, upper
 // back, side and rear delts). Up to 2 adds (1 on heavy days), big muscles first. Skipped on deloads, ab/cardio days,
 // in your first week of logging, and when you asked for fewer exercises.
-const GAP_RANK={quads:1,hams:1,glutes:1,chest:1,back:1,shoulders:1,biceps:2,triceps:2,calves:3,adductors:3,abs:3};
+const GAP_RANK={quads:1,hams:1,glutes:1,chest:1,back:1,shoulders:1,biceps:2,triceps:2,calves:3,adductors:3,abductors:3,abs:3};
 // What a split day covers: what you've logged on it, what your uploaded routine says (an adductor machine you haven't logged yet), and its template.
-function dayMus(split){ const m=new Set(splitMuscles(split)); (routineOf(split)||[]).forEach(n=>primaryMus(n).forEach(k=>m.add(k))); [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k))); return m; }
+function dayMus(split){ const m=new Set(splitMuscles(split)); (routineOf(split)||[]).forEach(n=>primaryMus(n).forEach(k=>m.add(k)));
+  [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k)));
+  if(m.has("glutes") || m.has("hams")){ m.add("adductors"); m.add("abductors"); }   // a hip day looks after the inner and outer hip too
+  return m; }
 function gapFill(split, date, call, names, pool, fb){
   if(isLightDay(split) || deloadOn(date) || (fb && (fb.vol==="lessEx"||fb.vol==="less"))) return [];
   const first=Object.keys(lifts).filter(d=>liftEntries(d).length).sort()[0]; if(!first || dayDiff(first,date)<6) return [];
@@ -2685,7 +2690,7 @@ function renderWeekWins(){
 }
 
 /* ================= muscles & weekly volume ================= */
-const MUSCLES=[["chest","Chest"],["back","Back"],["shoulders","Shoulders"],["biceps","Biceps"],["triceps","Triceps"],["quads","Quads"],["hams","Hamstrings"],["glutes","Glutes"],["calves","Calves"],["abs","Abs"],["adductors","Adductors"]];
+const MUSCLES=[["chest","Chest"],["back","Back"],["shoulders","Shoulders"],["biceps","Biceps"],["triceps","Triceps"],["quads","Quads"],["hams","Hamstrings"],["glutes","Glutes"],["calves","Calves"],["abs","Abs"],["adductors","Adductors"],["abductors","Abductors"]];
 const MUS_LABEL=Object.fromEntries(MUSCLES);
 // First match wins. 1 = the muscle the exercise is for; 0.5 = a helper muscle (counts as half a set).
 const MUS_RULES=[
@@ -2695,7 +2700,9 @@ const MUS_RULES=[
   [/\b(leg curls?|hamstring curls?|nordic|lying curls?|glute[- ]ham)\b/, {hams:1}],
   // Kickbacks: leg/glute/cable/machine/band ones are glutes; DB, arm or tricep ones are triceps; a bare "Kickbacks" asks.
   [/^(?!.*\b(triceps?|arms?|db|dumbbells?)\b).*\b(legs?|single[- ]leg|glutes?|hips?|booty|donkey|ankle|cable|machine|bands?|banded|quadruped|smith)\b.*\bkick-?backs?\b|\bkick-?backs?\b.*\b(legs?|glutes?)\b/, {glutes:1, hams:0.5}],
-  [/\b(glutes?|hip thrusts?|thrusts?|bridges?|abduct(ion|or)s?|donkey kicks?|frog pumps?|pull-?throughs?|swings?)\b/, {glutes:1, hams:0.5}],
+  // Abductors (outer hip: glute medius and minimus) are their own group; the move still helps the glutes.
+  [/\b(abduct(ion|or|ors)?|clamshells?|clams|fire hydrants?|(lateral |monster |side )?band walks?|monster walks?|side[- ]lying (leg|hip) raises?|side leg raises?)\b/, {abductors:1, glutes:0.5}],
+  [/\b(glutes?|hip thrusts?|thrusts?|bridges?|donkey kicks?|frog pumps?|pull-?throughs?|swings?)\b/, {glutes:1, hams:0.5}],
   [/\bcurls?\b/, {biceps:1}],
   [/\b(close[- ]grip (bench|press|push-?ups?)|jm press|diamond push-?ups?)\b/, {triceps:1, chest:0.5}],
   [/\bdips?\b/, {triceps:1, chest:0.5, shoulders:0.5}],
@@ -3024,7 +3031,7 @@ function bumpBw(d){
 const RT_CATS=[
   {k:"rear",  re:/\brear\b|reverse fly|face pull/, lbl:"rear delts", mus:"shoulders", pool:["DB Rear Delt Fly","Face Pull","Reverse Pec Deck","Band Pull-Apart"]},
   {k:"add",   re:/\badd?uct\w*|\binner thighs?\b|\bgroin\b/, lbl:"adductors", mus:"adductors", pool:["Adductor Machine","Cable Hip Adduction","Copenhagen Plank"]},
-  {k:"abd",   re:/\babduct\w*|\bouter thighs?\b/, lbl:"abductors", mus:"glutes", pool:["Hip Abduction Machine","Band Hip Abduction"]},
+  {k:"abd",   re:/\babduct\w*|\bouter thighs?\b/, lbl:"abductors", mus:"abductors", pool:["Hip Abduction Machine","Cable Hip Abduction","Band Hip Abduction"]},
   {k:"side",  re:/\bside delts?\b|\bmedial delts?\b|\bside raises?\b|\blaterals?\b|\blateral raises?\b/, lbl:"side delts", mus:"shoulders", pool:["DB Lateral Raise","Cable Lateral Raise","Machine Lateral Raise","Band Lateral Raise"]},
   {k:"row",   re:/\brow(s|ing)?\b|\bupper back\b|\bmid(dle)? back\b|\brhomboids?\b/, lbl:"rows (upper back)", mus:"back", pool:["Barbell Row","Seated Cable Row","DB Row","Machine Row","Inverted Row"]},
   {k:"pd",    re:/\bpull ?-?downs?\b|\blat pull\w*|\bpull ?-?ups?\b|\bchin ?-?ups?\b|\bvertical\b|\blats?\b/, lbl:"pulldowns (lats)", mus:"back", pool:["Lat Pulldown","Pull-up","Straight-Arm Pulldown","Weighted Pull-up","Assisted Pull-up Machine"]},
@@ -3123,7 +3130,7 @@ function pickFromPool(cat, n, taken, used){
   return out;
 }
 function dayLabel(items, mus){
-  const cnt={}; items.forEach(it=>{ const m=it.mus; if(m && !["abs","calves","adductors"].includes(m)) cnt[m]=(cnt[m]||0)+it.w; });
+  const cnt={}; items.forEach(it=>{ const m=it.mus; if(m && !["abs","calves","adductors","abductors"].includes(m)) cnt[m]=(cnt[m]||0)+it.w; });
   const ks=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a]);
   const UP=["chest","back","shoulders","biceps","triceps"], LO=["quads","hams","glutes"];
   const up=ks.filter(k=>UP.includes(k)), lo=ks.filter(k=>LO.includes(k));

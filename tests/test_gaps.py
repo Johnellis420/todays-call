@@ -38,7 +38,8 @@ def test_nothing_added_when_the_muscle_is_already_planned(page):
     page.evaluate(SEED)
     page.evaluate("""(()=>{ const t=localDate(new Date()); lifts[shift(t,-5)].entries.push({id:'h',name:'Seated Leg Curl',w:80,r:12,s:3},{id:'g',name:'Barbell Hip Thrust',w:135,r:10,s:3}); store(KEYS.lifts,lifts); })()""")
     p = plan(page, "hyper")
-    assert p["gaps"] == [], p
+    mus = {g.split(":")[0] for g in p["gaps"]}
+    assert not mus & {"hams", "glutes"}, p          # planned already; only the inner/outer hip may still be added
 
 
 def test_not_in_the_first_week(page):
@@ -58,3 +59,15 @@ def test_adductors_from_squats_and_from_the_routine(page):
     page.evaluate("Object.values(lifts).forEach(x=>{ if(x.split==='Lower') x.entries.push({id:'r'+Math.random(), name:'Barbell Romanian Deadlift', w:135, r:10, s:3},{id:'h'+Math.random(), name:'Barbell Hip Thrust', w:185, r:10, s:3}); }); store(KEYS.lifts,lifts)")
     mus = [g.split(":")[0] for g in plan(page, "hyper")["gaps"]]
     assert "adductors" in mus
+
+
+def test_abductors_are_their_own_muscle(page):
+    """John: 'we need to do abductors too'."""
+    finish_setup(page)
+    got = page.evaluate("['Hip Abduction Machine','Band Hip Abduction','Clamshells','Fire Hydrants','Lateral Band Walks','Barbell Hip Thrust'].map(n=>Object.keys(musclesOf(n)).find(k=>musclesOf(n)[k]>=1))")
+    assert got == ["abductors"] * 5 + ["glutes"]
+    assert page.evaluate("musclesOf('Hip Abduction Machine').glutes") == 0.5
+    assert page.evaluate("MUSCLES.some(m=>m[0]==='abductors') && dayMus('Lower').has('abductors') && !dayMus('Upper').has('abductors')")
+    page.evaluate(SEED)
+    page.evaluate("Object.values(lifts).forEach(x=>{ if(x.split==='Lower') x.entries.push({id:'r'+Math.random(), name:'Barbell Romanian Deadlift', w:135, r:10, s:3},{id:'h'+Math.random(), name:'Barbell Hip Thrust', w:185, r:10, s:3},{id:'a'+Math.random(), name:'Adductor Machine', w:100, r:12, s:3}); }); store(KEYS.lifts,lifts)")
+    assert "abductors" in [g.split(":")[0] for g in plan(page, "hyper")["gaps"]]
