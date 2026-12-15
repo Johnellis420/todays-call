@@ -46,3 +46,15 @@ def test_not_in_the_first_week(page):
     page.evaluate("""(()=>{ const t=localDate(new Date()); profile.split=[{name:'Upper',type:'Upper'},{name:'Lower',type:'Lower'}];
       lifts[shift(t,-2)]={split:'Lower',entries:[{id:'a',name:'Leg Press',w:200,r:10,s:3}]}; store(KEYS.lifts,lifts); })()""")
     assert plan(page, "hyper")["gaps"] == []
+
+
+def test_adductors_from_squats_and_from_the_routine(page):
+    """John: 'we need to add adductors to the muscles as well'. His Lower routine has an adductor machine he never logged."""
+    finish_setup(page)
+    assert page.evaluate("[musclesOf('Front Squat').adductors, musclesOf('DB Walking Lunge').adductors, musclesOf('Leg Press').adductors||0]") == [0.5, 0.5, 0]
+    page.evaluate(SEED)
+    page.evaluate("profile.split=profile.split.map(d=>d.name==='Lower'?{...d, ex:['Leg Press','Leg Extension','Adductor Machine','Calf Raise']}:d); store(KEYS.profile,profile)")
+    # hams and glutes are covered (as on John's Lower day), so the open slot goes to the adductors
+    page.evaluate("Object.values(lifts).forEach(x=>{ if(x.split==='Lower') x.entries.push({id:'r'+Math.random(), name:'Barbell Romanian Deadlift', w:135, r:10, s:3},{id:'h'+Math.random(), name:'Barbell Hip Thrust', w:185, r:10, s:3}); }); store(KEYS.lifts,lifts)")
+    mus = [g.split(":")[0] for g in plan(page, "hyper")["gaps"]]
+    assert "adductors" in mus

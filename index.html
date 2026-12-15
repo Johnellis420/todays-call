@@ -982,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.54.0";
+const APP_VERSION = "1.54.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2352,7 +2352,8 @@ function orderAdjust(items, date){
 // back, side and rear delts). Up to 2 adds (1 on heavy days), big muscles first. Skipped on deloads, ab/cardio days,
 // in your first week of logging, and when you asked for fewer exercises.
 const GAP_RANK={quads:1,hams:1,glutes:1,chest:1,back:1,shoulders:1,biceps:2,triceps:2,calves:3,adductors:3,abs:3};
-function dayMus(split){ const m=new Set(splitMuscles(split)); [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k))); return m; }
+// What a split day covers: what you've logged on it, what your uploaded routine says (an adductor machine you haven't logged yet), and its template.
+function dayMus(split){ const m=new Set(splitMuscles(split)); (routineOf(split)||[]).forEach(n=>primaryMus(n).forEach(k=>m.add(k))); [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k))); return m; }
 function gapFill(split, date, call, names, pool, fb){
   if(isLightDay(split) || deloadOn(date) || (fb && (fb.vol==="lessEx"||fb.vol==="less"))) return [];
   const first=Object.keys(lifts).filter(d=>liftEntries(d).length).sort()[0]; if(!first || dayDiff(first,date)<6) return [];
@@ -2707,7 +2708,9 @@ const MUS_RULES=[
   [/\b(shoulder press|overhead press|ohp|military|arnold|push press|landmine press|z press|pike push-?ups?|handstand|halos?)\b|\b(seated|standing) (db |dumbbell |barbell |kb )?press\b/, {shoulders:1, triceps:0.5}],
   [/\b(romanian|rdls?|stiff[- ]leg(ged)?|good ?mornings?|single[- ]leg deadlifts?)\b/, {hams:1, glutes:0.5}],
   [/\b(deadlifts?|rack pulls?)\b/, {back:1, glutes:0.5, hams:0.5}],
-  [/\b(squats?|leg press|hack|lunges?|step-?ups?|pistols?|wall sits?)\b/, {quads:1, glutes:0.5}],
+  // Squats and lunges work the adductors as much as the glutes: full squats grew adductor volume 6.2% (Kubo et al. 2019, Eur J Appl Physiol)
+  [/\b(squats?|lunges?|step-?ups?|pistols?)\b/, {quads:1, glutes:0.5, adductors:0.5}],
+  [/\b(leg press|hack|wall sits?)\b/, {quads:1, glutes:0.5}],
   [/\b(shrugs?)\b/, {back:1}],
   [/\b(rows?|pull-?ups?|chin-?ups?|pull-?downs?|lat|lats|pullovers?|high pulls?|muscle-?ups?)\b/, {back:1, biceps:0.5}],
   [/\b(cleans?|snatch(es)?)\b/, {back:0.5, quads:0.5, glutes:0.5}],
