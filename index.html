@@ -982,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.54.2";
+const APP_VERSION = "1.54.3";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2273,10 +2273,12 @@ function rxFor(call, idx, sets, name){
   if(idx<=2)  return {label:`${n} × 10–12`, reps:11, rir:2, sets:n};
   return {label:`${n} × 12–15`, reps:13, rir:2, sets:n};
 }
-function typicalSets(name, before){   // working sets you did last time
+function typicalSets(name, before, split){   // working sets you did last time on this split day (else last time at all)
   let ss=sessions(name).filter(s=>s.date<before); if(ss.some(s=>!deloadOn(s.date))) ss=ss.filter(s=>!deloadOn(s.date));
   if(!ss.length) return null;
-  return Math.min(10, ss[ss.length-1].sets.reduce((a,e)=>a+(e.s||1),0));
+  const same = split ? ss.filter(s=>splitOfDate(s.date)===split) : [];
+  const last = (same.length ? same : ss)[(same.length ? same : ss).length-1];
+  return Math.min(10, last.sets.reduce((a,e)=>a+(e.s||1),0));
 }
 // Double progression on your own exercises: same weight, one more rep than last time.
 // Hit 15 reps and the weight goes up while the reps drop back.
@@ -2396,7 +2398,7 @@ function buildPlan(date, split, call){
   if(gaps.length){ gaps.forEach(g=>gapWhy[g.name]=g.why); p.names=[...p.names, ...gaps.map(g=>g.name)]; }
   const mk=(names, cap)=>names.map((orig,idx)=>{
     const name=resolveName(orig, date, p.mine);
-    let ts = p.shareSets && p.shareSets[orig]!=null ? p.shareSets[orig] : p.mine ? typicalSets(name, date) : null;
+    let ts = p.shareSets && p.shareSets[orig]!=null ? p.shareSets[orig] : p.mine ? typicalSets(name, date, split) : null;
     if(p.added && orig===p.added && !ts) ts=3;
     if(gapWhy[orig] && !ts) ts = call==="comp" ? 2 : 3;
     const picked = fb && (fb.which||[]).length ? fb.which.some(w=>sameEx(w,orig)||sameEx(w,name)) : null;   // your picks, or the app's default
