@@ -197,8 +197,8 @@
   .disclaimer{background:var(--inset)}
   .disclaimer b{font-size:14px}
   .disclaimer p{font-size:13px;line-height:1.5;color:var(--muted);margin:6px 0 0}
-  .sd{display:grid;grid-template-columns:22px 1fr auto;grid-template-areas:"n name x" ". type x";gap:6px;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
-  .sd .n{grid-area:n} .sd .dn{grid-area:name} .sd .dt{grid-area:type} .sd .x{grid-area:x;flex-direction:column}
+  .sd{display:grid;grid-template-columns:22px 1fr auto;grid-template-areas:"n name x" ". mus mus";gap:6px;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+  .sd .n{grid-area:n} .sd .dn{grid-area:name} .sd .dt{grid-area:type} .sd .dmus{grid-area:mus;margin:0} .sd .chips.dmus{gap:6px} .sd .chips.dmus button{min-height:32px;height:32px;padding:0 10px;font-size:13px;margin:0} .sd .x{grid-area:x;flex-direction:row}
   .sd .n{color:var(--faint);font:700 13px var(--ui);text-align:center}
   .sd input.dn,.sd select.dt{height:42px;padding:0 10px;font-size:15px}
   .sd select.dt{color:var(--muted);font-weight:500}
@@ -982,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.54.3";
+const APP_VERSION = "1.55.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1173,7 +1173,9 @@ function tmplSub(n){
   if(profile && profile.exp==="new") return E.machine!==false ? "Assisted Pull-up Machine" : E.cable!==false ? "Lat Pulldown" : "Pull-up";
   return "Pull-up";
 }
-function tmplFor(name, call){ const t=DAYTYPES[typeOf(name)]; return t ? t[call==="comp"?"comp":"hyper"].map(tmplSub) : []; }
+function tmplFor(name, call){ const d=splitDays().find(x=>x.name===name), t=DAYTYPES[typeOf(name)];
+  if(d && Array.isArray(d.mus) && d.mus.length && !(t && (t.cardio || t.light))) return musTemplate(d.mus, call);
+  return t ? t[call==="comp"?"comp":"hyper"].map(tmplSub) : []; }
 function suggestFor(name){ const t=DAYTYPES[typeOf(name)], d=splitDays().find(x=>x.name===name); return [...new Set([...((d&&d.ex)||[]), ...(t ? [...t.hyper, ...t.comp] : [])])]; }
 function liftEntries(d){ const v=lifts[d]; return v ? (Array.isArray(v) ? v : (v.entries||[])) : []; }
 
@@ -2358,6 +2360,7 @@ function orderAdjust(items, date){
 const GAP_RANK={quads:1,hams:1,glutes:1,chest:1,back:1,shoulders:1,biceps:2,triceps:2,calves:3,adductors:3,abductors:3,abs:3};
 // What a split day covers: what you've logged on it, what your uploaded routine says (an adductor machine you haven't logged yet), and its template.
 function dayMus(split){ const m=new Set(splitMuscles(split)); (routineOf(split)||[]).forEach(n=>primaryMus(n).forEach(k=>m.add(k)));
+  { const d=splitDays().find(x=>x.name===split); if(d && Array.isArray(d.mus)) d.mus.forEach(k=>{ if(k!=="cardio") m.add(k); }); }
   [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k)));
   if(m.has("glutes") || m.has("hams")){ m.add("adductors"); m.add("abductors"); }   // a hip day looks after the inner and outer hip too
   return m; }
@@ -3141,6 +3144,56 @@ function dayLabel(items, mus){
   if(lo.length){ const q=cnt.quads||0, hg=(cnt.hams||0)+(cnt.glutes||0); return q>=2*hg ? "Quads" : hg>=2*q ? (cnt.glutes>cnt.hams?"Glutes":"Hamstrings / Glutes") : "Lower"; }
   if(up.length>=4) return "Upper";
   return up.slice(0,3).map(k=>MUS_LABEL[k]).join(" / ");
+}
+/* ===== Split days built from muscles (John, Dec 21: "it shouldn't say chest/biceps… click singular ones and add them to the day,
+   so my chest/bicep day should read chest, biceps, shoulders"). A day keeps `mus` (the muscles you tapped) and a `type` worked out from them. */
+const MUS_CATS = {chest:[["chest",2]], back:[["row",1],["pd",1]], shoulders:[["sh",1],["side",1]], biceps:[["bi",1]], triceps:[["tri",1]],
+  quads:[["quad",2]], hams:[["ham",2]], glutes:[["glute",2]], calves:[["calf",1]], abs:[["abs",1]], adductors:[["add",1]], abductors:[["abd",1]]};
+const musKeys = () => [...MUSCLES.map(m=>m[0]), "cardio"];
+const musName = k => k==="cardio" ? "Cardio" : (MUS_LABEL[k]||k);
+const autoDayName = mus => (mus||[]).map(musName).join(" / ");
+function musTemplate(mus, call){
+  const lift=mus.filter(k=>MUS_CATS[k]), few=lift.length<=2, ex=[], used={};
+  lift.forEach(k=>MUS_CATS[k].forEach(([c,n])=>pickFromPool(c, n+(few?1:0), ex, used).forEach(x=>{ if(!ex.includes(x)) ex.push(x); })));
+  const list=ex.slice(0,8);
+  return call==="comp" ? [...list.filter(isCompound), ...list.filter(x=>!isCompound(x))].slice(0,5) : list;
+}
+function typeForMus(mus){
+  const m=(mus||[]).filter(k=>k!=="cardio");
+  if(mus.includes("cardio")) return !m.length ? "Cardio" : m.every(k=>k==="abs") ? "Cardio / Abs" : typeForMus(m);
+  if(!m.length) return "Full Body";
+  if(m.every(k=>k==="abs")) return "Abs";
+  const a={}; m.forEach(k=>a[k]=1);
+  const vec=list=>{ const v={}; list.forEach(n=>{ const x=musclesOf(n); for(const k in x) v[k]=(v[k]||0)+x[k]; }); return v; };
+  const dot=(x,y)=>Object.keys(x).reduce((t,k)=>t+x[k]*(y[k]||0),0), nrm=x=>Math.sqrt(dot(x,x))||1;
+  let best="Full Body", bs=-1;
+  Object.entries(DAYTYPES).forEach(([t,d])=>{ if(d.cardio || d.light) return; const b=vec(d.hyper); const sc=dot(a,b)/(nrm(a)*nrm(b)); if(sc>bs){ bs=sc; best=t; } });
+  return best;
+}
+// What a day shows as tapped: its own picks, else what its type, routine and logged sessions train.
+function dayMusPicks(d){
+  if(Array.isArray(d.mus) && d.mus.length) return d.mus;
+  const t=DAYTYPES[d.type]||{}, got=new Set();
+  const names=[...(t.hyper||[]), ...(Array.isArray(d.ex)?d.ex:[])];
+  const old=d.was||d.name;
+  if(old && splitDays().some(x=>x.name===old)){ const u=userList(old,"9999-12-31"); if(u.list) names.push(...u.list); }
+  const cnt={}; names.forEach(n=>primaryMus(n).forEach(k=>{ got.add(k); cnt[k]=(cnt[k]||0)+1; }));
+  if(t.cardio) got.add("cardio");
+  const order=musKeys();   // most-trained first, then the usual order
+  return order.filter(k=>got.has(k)).sort((a,b)=>(cnt[b]||0)-(cnt[a]||0) || order.indexOf(a)-order.indexOf(b));
+}
+// Day names live on in logs, lifts, feedback and plans: rename them everywhere so history stays linked.
+function renameSplitDays(map){
+  const keys=Object.keys(map).filter(k=>map[k] && map[k]!==k); if(!keys.length) return;
+  const R = v => (typeof v==="string" && map[v]) ? map[v] : v;
+  const L={...lifts}; Object.keys(L).forEach(d=>{ if(L[d] && !Array.isArray(L[d]) && map[L[d].split]) L[d]={...L[d], split:R(L[d].split)}; }); if(store(KEYS.lifts,L)) lifts=L;
+  const G={...logs}; Object.keys(G).forEach(d=>{ if(map[G[d].split]||map[G[d].did]) G[d]={...G[d], split:R(G[d].split), did:R(G[d].did)}; }); if(store(KEYS.logs,G)) logs=G;
+  const F={...feedback}; Object.keys(F).forEach(d=>{ if(F[d] && map[F[d].split]) F[d]={...F[d], split:R(F[d].split)}; }); if(store(KEYS.feedback,F)) feedback=F;
+  const C={}; Object.keys(cardio||{}).forEach(d=>C[d]=(cardio[d]||[]).map(c=>map[c.split]?{...c, split:R(c.split)}:c)); if(store(KEYS.cardio,C)) cardio=C;
+  const P={...dayPlan()}; Object.keys(P).forEach(d=>P[d]=R(P[d]));
+  const S={...dayShared()}; Object.keys(S).forEach(d=>{ if(map[S[d].as]) S[d]={...S[d], as:R(S[d].as)}; });
+  prefs={...prefs, dayPlan:P, dayShared:S}; store(KEYS.prefs,prefs);
+  if(profile.weekdays){ const W={}; Object.keys(profile.weekdays).forEach(k=>W[k]=R(profile.weekdays[k])); profile.weekdays=W; }
 }
 function bestType(names){
   const vec=list=>{ const v={}; list.forEach(n=>{ const m=musclesOf(n); for(const k in m) v[k]=(v[k]||0)+m[k]; }); return v; };
@@ -4587,25 +4640,34 @@ function renderSplitEditor(prefix){
     p.days.forEach(t=>draft.split.push({name:uniqueName(t,draft.split,-1), type:t}));
     renderSplitEditor(prefix);
   });
-  const typeOpts = sel => Object.keys(DAYTYPES).map(t=>`<option ${t===sel?"selected":""}>${esc(t)}</option>`).join("");
+  // A combined name like "Chest / Biceps" becomes what the day really trains ("Chest / Shoulders / Biceps"), up to 3 muscles.
+  draft.split.forEach((d,i)=>{ if(d.musChecked || (Array.isArray(d.mus) && d.mus.length)) return; d.musChecked=true;
+    if(!/ \/ /.test(d.name||"") || !DAYTYPES[d.name] || d.name!==d.type) return;
+    const m=dayMusPicks(d); if(m.length && m.length<=3 && !m.includes("cardio")){ d.mus=m; d.name=uniqueName(autoDayName(m), draft.split, i); } });
   const box=document.getElementById(prefix+"Split");
-  box.innerHTML = draft.split.map((d,i)=>`<div class="sd">
+  box.innerHTML = draft.split.map((d,i)=>{ const on=new Set(dayMusPicks(d)); return `<div class="sd">
       <div class="n">${i+1}</div>
       <input type="text" value="${esc(d.name)}" data-i="${i}" class="dn" maxlength="30" aria-label="Day name">
-      <select data-i="${i}" class="dt" aria-label="Day type">${typeOpts(d.type)}</select>
       <div class="x"><button type="button" data-up="${i}" aria-label="Move up">↑</button><button type="button" data-rm="${i}" aria-label="Remove">×</button></div>
-    </div>`).join("") +
-    `<div class="addday"><select id="${prefix}Add">${typeOpts("")}</select><button type="button" id="${prefix}AddBtn">+ Add day</button></div>
-     <div class="hint">Left: what you call the day. Right: what it trains (sets the starter exercises).</div>`;
+      <div class="chips dmus" role="group" aria-label="What day ${i+1} trains">${musKeys().map(k=>`<button type="button" class="${on.has(k)?"on":""}" aria-pressed="${on.has(k)}" data-mi="${i}" data-m="${k}">${esc(musName(k))}</button>`).join("")}</div>
+    </div>`; }).join("") +
+    `<div class="addday"><button type="button" id="${prefix}AddBtn">+ Add day</button></div>
+     <div class="hint">Tap what each day trains. The name follows your picks unless you type your own.</div>`;
   box.querySelectorAll(".dn").forEach(inp=>inp.oninput=()=>{ draft.split[+inp.dataset.i].name=inp.value; });
   box.querySelectorAll(".dn").forEach(inp=>inp.onchange=()=>{ const i=+inp.dataset.i; const v=inp.value.trim()||draft.split[i].type; draft.split[i].name=uniqueName(v,draft.split,i); renderSplitEditor(prefix); });
-  box.querySelectorAll(".dt").forEach(s=>s.onchange=()=>{ const d=draft.split[+s.dataset.i]; const wasDefault = !d.name || d.name===d.type || DAYTYPES[d.name]; d.type=s.value; if(wasDefault) d.name=uniqueName(s.value,draft.split,+s.dataset.i); renderSplitEditor(prefix); });
+  box.querySelectorAll("[data-m]").forEach(b=>b.onclick=()=>{ const i=+b.dataset.mi, d=draft.split[i], k=b.dataset.m, cur=dayMusPicks(d);
+    const auto = !d.name || d.name===d.type || DAYTYPES[d.name] || d.name===autoDayName(cur) || /^Day \d+$/.test(d.name);
+    const next = cur.includes(k) ? cur.filter(x=>x!==k) : [...cur, k];   // keep the order you tapped them in
+    if(!next.length){ toast("A day needs at least one muscle"); return; }
+    d.mus=next; d.type=typeForMus(next); draft.splitTouched=true;
+    if(auto) d.name=uniqueName(autoDayName(next).slice(0,30), draft.split, i);
+    renderSplitEditor(prefix); });
   box.querySelectorAll("[data-up]").forEach(b=>b.onclick=()=>{ const i=+b.dataset.up; if(i>0){ [draft.split[i-1],draft.split[i]]=[draft.split[i],draft.split[i-1]]; renderSplitEditor(prefix);} });
   box.querySelectorAll("[data-rm]").forEach(b=>b.onclick=()=>{ draft.split.splice(+b.dataset.rm,1); renderSplitEditor(prefix); });
-  document.getElementById(prefix+"AddBtn").onclick=()=>{ const t=document.getElementById(prefix+"Add").value; if(draft.split.length>=10){ toast("10 days max"); return; } draft.split.push({name:uniqueName(t,draft.split,-1), type:t}); renderSplitEditor(prefix); };
+  document.getElementById(prefix+"AddBtn").onclick=()=>{ if(draft.split.length>=10){ toast("10 days max"); return; } const m=["chest","back","quads"]; draft.split.push({name:uniqueName(autoDayName(m),draft.split,-1), type:typeForMus(m), mus:m}); renderSplitEditor(prefix); };
 }
 function cleanSplit(list){
-  const out=[]; list.forEach(d=>{ const t=DAYTYPES[d.type]?d.type:"Full Body"; let n=(d.name||"").trim().slice(0,30)||t; if(n.toLowerCase()==="rest") n=t; const o={name:uniqueName(n,out,-1), type:t}; if(Array.isArray(d.ex)){ const ex=d.ex.filter(x=>typeof x==="string" && x.trim()).map(x=>x.trim().slice(0,60)).slice(0,12); if(ex.length) o.ex=ex; } out.push(o); }); return out;
+  const out=[]; list.forEach(d=>{ const t=DAYTYPES[d.type]?d.type:"Full Body"; let n=(d.name||"").trim().slice(0,30)||t; if(n.toLowerCase()==="rest") n=t; const o={name:uniqueName(n,out,-1), type:t}; if(Array.isArray(d.mus)){ const m=d.mus.filter((k,i,a)=>musKeys().includes(k) && a.indexOf(k)===i); if(m.length){ o.mus=m; o.type=typeForMus(m); } } if(Array.isArray(d.ex)){ const ex=d.ex.filter(x=>typeof x==="string" && x.trim()).map(x=>x.trim().slice(0,60)).slice(0,12); if(ex.length) o.ex=ex; } out.push(o); }); return out;
 }
 function bumpNeed(prefix, d){
   if(prefix==="su"){ draft.sleepNeed=Math.max(4,Math.min(11,(draft.sleepNeed||DEFAULT_NEED)+d)); document.getElementById("suNeed").textContent=draft.sleepNeed.toFixed(1); return; }
@@ -4627,7 +4689,7 @@ function renderSleepSettings(){
 let suStep=0, suRedo=null; const SU_LAST=8;
 function redoSetup(){
   suRedo={bw: profile.bw||""}; suStep=1;
-  draft={units:profile.units, goal:profile.goal, focus:focusOf(profile), exp:expOf(profile), sex:profile.sex, cycle:JSON.parse(JSON.stringify(profile.cycle||defaultCycle())), split:profile.split.map(d=>({...d})),
+  draft={units:profile.units, goal:profile.goal, focus:focusOf(profile), exp:expOf(profile), sex:profile.sex, cycle:JSON.parse(JSON.stringify(profile.cycle||defaultCycle())), split:profile.split.map(d=>({...d, was:d.name})),
          equip:{...(profile.equip||{})}, weights:{...(profile.weights||{})}, sleepNeed:profile.sleepNeed||DEFAULT_NEED, days:profile.days||4, sessMin:profile.sessMin||60, warmIn:profile.warmIn!==false, splitTouched:true};
   document.getElementById("suBw").value=profile.bw||"";
   showView("setup"); window.scrollTo(0,0);
@@ -4636,6 +4698,7 @@ function cancelRedo(){ suRedo=null; suStep=0; draft=null; showView("settings"); 
 function finishRedo(){
   const split=cleanSplit(draft.split);
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
+  renameSplitDays(renamesOf(draft.split, split));
   const typed=document.getElementById("suBw").value, d=draft, orig=suRedo;
   if(d.units!==profile.units) changeUnits(d.units);            // converts your logged lifts and weigh-ins
   Object.assign(profile, {goal:d.goal, focus:focusOf(d), exp:expOf(d), split, sex:d.sex||"na", cycle:cleanCycle(d.cycle), equip:cleanEquip(d.equip), weights:cleanWeights(d.weights), sleepNeed:d.sleepNeed||DEFAULT_NEED, days:d.days||4, sessMin:d.sessMin||60, warmIn:d.warmIn!==false});
@@ -4682,6 +4745,7 @@ function renderSetup(){
 function finishSetup(){
   const split=cleanSplit(draft.split);
   if(!split.length){ toast("Add at least one training day"); suStep=6; renderSetup(); return; }
+  renameSplitDays(renamesOf(draft.split, split));
   const bw=Number(document.getElementById("suBw").value);
   profile={units:draft.units, goal:draft.goal, split, bw: bw>0?bw:"", sex:draft.sex||"na", cycle:cleanCycle(draft.cycle), equip:cleanEquip(draft.equip), weights:cleanWeights(draft.weights), swaps:{}, focus:focusOf(draft), exp:expOf(draft), sleepNeed:draft.sleepNeed||DEFAULT_NEED, learn:true, acceptedAt:new Date().toISOString(), v:1, days:draft.days||4, sessMin:draft.sessMin||60, warmIn:draft.warmIn!==false};
   if(draft.weekdays) profile.weekdays=draft.weekdays;
@@ -4699,7 +4763,7 @@ function renderSettings(){
       <div class="sgb" style="margin-top:4px">${[1,2,3,4,5,6,0].map(w=>`${WKNAME[w].slice(0,3)}: ${esc(M[w] && M[w]!=="rest" ? M[w] : "rest")}`).join(" · ")}</div>
       <button type="button" class="linkbtn" onclick="stopWeekly()">Stop following weekdays</button></div>` : ""; }
   renderDeloadSettings(); renderSchedule("st", profile, ()=>renderSettings());
-  if(!draft) draft={units:profile.units, goal:profile.goal, split:profile.split.map(d=>({...d}))};
+  if(!draft) draft={units:profile.units, goal:profile.goal, split:profile.split.map(d=>({...d, was:d.name}))};
   segButtons(document.getElementById("stUnits"), [["lb","Pounds (lb)"],["kg","Kilograms (kg)"]], profile.units, v=>changeUnits(v));
   segButtons(document.getElementById("stGoal"), Object.entries(GOALS).map(([k,g])=>[k,g.label]), profile.goal, v=>{ profile.goal=v; store(KEYS.profile,profile); renderSettings(); toast("Goal updated"); });
   segButtons(document.getElementById("stExp"), Object.entries(EXP), expOf(profile), v=>{ profile.exp=v; store(KEYS.profile,profile); renderSettings(); toast("Experience updated"); });
@@ -4720,9 +4784,11 @@ function renderSettings(){
   renderInstall();
   document.getElementById("verInfo").textContent = "Today's Call v"+APP_VERSION;
 }
+const renamesOf = (drafted, split) => { const m={}; drafted.forEach((d,i)=>{ if(d.was && split[i] && split[i].name!==d.was && !split.some(x=>x.name===d.was)) m[d.was]=split[i].name; }); return m; };
 function saveSplit(){
   const split=cleanSplit(draft.split);
   if(!split.length){ toast("Add at least one training day"); return; }
+  renameSplitDays(renamesOf(draft.split, split));
   profile.split=split; let wkOff=false;
   if(wkMap() && Object.values(wkMap()).some(v=>v!=="rest" && !split.some(d=>d.name===v))){ delete profile.weekdays; wkOff=true; }
   if(store(KEYS.profile,profile)){ draft=null; renderSettings(); toast(wkOff ? "Split saved. Weekly schedule turned off since your days changed" : "Split saved"); }
