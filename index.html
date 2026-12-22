@@ -982,7 +982,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.55.0";
+const APP_VERSION = "1.55.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2147,10 +2147,10 @@ function isStretch(name){
 }
 // Multi-joint lifts vs isolation moves, by name (works for custom names too).
 function isCompound(name){
-  const n=String(name).toLowerCase();
+  const n0=String(name).toLowerCase(), n=n0+" | "+deplural(n0);   // "T Bar Rows" and "Pulldowns" are compounds too
   if(/\b(fly|flye|flyes|flys|curl|raise|extension|pushdown|push-down|kickback|crunch|calf|shrug|pec deck|pullover|pull-apart|face pull|halo|crossover)\b/.test(n)) return false;
   if(/\b(press|bench|squat|deadlift|rdl|row|pull-?up|chin-?up|pulldown|dip|dips|lunge|step-up|thrust|clean|snatch|get-up|good morning|push-up)\b/.test(n)) return true;
-  const u=userMus(n); return !!(u && u.p && (u.h||[]).length);
+  const u=userMus(n0); return !!(u && u.p && (u.h||[]).length);
 }
 // Your plan for a split day = what you actually did the last time you trained it, in that order.
 // Anything else you've done on that split day (last 8 sessions) becomes a swap suggestion.
@@ -3998,12 +3998,23 @@ function renderPlan(a){
       return main>0 ? `<div class="src" style="color:var(--warn-ink);margin-top:-2px">Heads up: your main lift (${esc(plan.items[main].name)}) is now #${main+1}, so it'll feel heavier after the others. Weights below are adjusted for the new order; ease off more if form slips.</div>` : `<div class="src" style="margin-top:-2px">Your order for today. Weights are adjusted for where each lift falls. Next time goes back to normal.</div>`; })()}
     ${plan.items.map((it,i)=>{
       const inPlan=new Set(plan.items.map(x=>x.name.toLowerCase()));
-      const mineAlts=(plan.pool||[]).filter(a=>!inPlan.has(a.toLowerCase())).slice(0,4);
+      // Swaps train the same muscle (John, Dec 22: a chest press offered overhead press, pushdowns and face pulls).
+      // Like for like first: a press for a press, a fly for a fly.
+      const pm0=primaryMus(it.name)[0], same = n => !pm0 || primaryMus(n)[0]===pm0;
+      // back and shoulders: the same region too (a row for a row, a lateral raise for a lateral raise, not a face pull)
+      const reg = n => { const f=subFrac(n); return pm0==="back" ? f.back : pm0==="shoulders" ? f.shoulders : null; };
+      const r0 = reg(it.name), regSim = n => { if(!r0) return 1; const r=reg(n); return Object.keys(r0).reduce((t,k)=>t+r0[k]*(r[k]||0),0); };
+      const kind = n => (isCompound(n)===isCompound(it.name) ? 0 : 1) + (regSim(n) < 0.5 ? 2 : 0);
+      const fresh = a => !inPlan.has(a.toLowerCase()) && looseKey(a)!==looseKey(it.name) && looseKey(a)!==looseKey(it.orig);
+      const near = a => fresh(a) && same(a) && regSim(a)>=0.5;   // your own picks must be a real match
+      const poolAlts=(plan.pool||[]).filter(near);
+      const loggedAlts=loggedNames().filter(a=>near(a) && !poolAlts.some(x=>looseKey(x)===looseKey(a)));
+      const mineAlts=[...poolAlts, ...loggedAlts].filter((a,j,arr)=>arr.findIndex(x=>looseKey(x)===looseKey(a))===j).sort((x,y)=>kind(x)-kind(y) || regSim(y)-regSim(x)).slice(0,4);
       const libAlts=[...altsFor(it.orig).filter(a=>a!==it.name), ...altsFor(it.name).filter(a=>a!==it.orig&&a!==it.name)].filter(a=>!mineAlts.includes(a)).sort((x,y)=>(hasEq(y)?1:0)-(hasEq(x)?1:0) || (noStretch.some(m=>primaryMus(it.name).includes(m)) ? (isStretch(y)?1:0)-(isStretch(x)?1:0) : 0));
       // Your own exercise names aren't in the library: offer library moves for the same muscle (stretch ones first when that muscle needs one)
-      const pm=primaryMus(it.name)[0], musAlts = (!exKey(it.name) && pm) ? Object.keys(EX).filter(n=>n!==it.name && hasEq(n) && primaryMus(n).includes(pm) && normEx(n)!==normEx(it.name)).sort((x,y)=>(isStretch(y)?1:0)-(isStretch(x)?1:0)).slice(0,6) : [];
+      const pm=primaryMus(it.name)[0], musAlts = (!exKey(it.name) && pm) ? Object.keys(EX).filter(n=>n!==it.name && hasEq(n) && primaryMus(n)[0]===pm && fresh(n) && !mineAlts.some(x=>normEx(x)===normEx(n))).sort((x,y)=>kind(x)-kind(y) || regSim(y)-regSim(x) || (noStretch.includes(pm) ? (isStretch(y)?1:0)-(isStretch(x)?1:0) : 0)).slice(0,6) : [];
       const alts=[...new Set([...(it.name!==it.orig?[it.orig]:[]), ...mineAlts, ...libAlts, ...musAlts])].slice(0,7);
-      const mineSet=new Set(mineAlts);
+      const mineSet=new Set(poolAlts), loggedSet=new Set(loggedAlts);
       return `<div class="px ${reorderOn?"ro":""}" onclick="${reorderOn?"":`openLift(${i})`}">
         ${(()=>{ it.subAs = doneAs[it.orig.toLowerCase()] || doneAs[it.name.toLowerCase()] || null; it.isDone = done.has(it.name.toLowerCase()) || !!it.subAs; return ""; })()}
         <div class="i ${it.isDone?"done":""}">${it.isDone?"✓":i+1}</div>
@@ -4012,7 +4023,7 @@ function renderPlan(a){
           ${it.added?`<div class="ls" style="color:var(--ok-ink)">You added this today</div>`:""}
           <div class="acts">${howToBtn(it.name)}${alts.length?`<button type="button" class="swapb ${openSwap===i?"on":""}" onclick="event.stopPropagation();toggleSwap(${i})">⇄ Swap</button>`:""}${!it.isDone?`<button type="button" class="swapb" aria-label="Remove ${esc(it.name)} from today" onclick="event.stopPropagation();${it.added?"removeAdd":"skipToday"}('${jsq(it.orig)}')">✕ Remove</button>`:""}</div></div>
         ${reorderOn?`<div class="mvb" onclick="event.stopPropagation()"><button type="button" aria-label="Move up" ${i===0?"disabled":""} onclick="moveEx(${i},-1)">↑</button><button type="button" aria-label="Move down" ${i===plan.items.length-1?"disabled":""} onclick="moveEx(${i},1)">↓</button></div>`:`<div class="go">›</div>`}
-        ${openSwap===i && !reorderOn?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${alts.map(a=>`<button type="button" class="${hasEq(a)?"":"na"} ${mineSet.has(a)?"mine":""}" onclick="pickSwap(${i},'${jsq(a)}')">${a===it.orig?"↺ Back to ":""}${esc(a)}<small>${mineSet.has(a)?"from your "+esc(plan.split)+" days":esc(eqText(a))}${isStretch(a)?" · ↔ stretch":""}${hasEq(a)?"":" · not in your equipment"}</small></button>`).join("")}</div>
+        ${openSwap===i && !reorderOn?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${alts.map(a=>`<button type="button" class="${hasEq(a)?"":"na"} ${mineSet.has(a)||loggedSet.has(a)?"mine":""}" onclick="pickSwap(${i},'${jsq(a)}')">${a===it.orig?"↺ Back to ":""}${esc(a)}<small>${mineSet.has(a)?"from your "+esc(plan.split)+" days":loggedSet.has(a)?"you've done this":esc(eqText(a))}${isStretch(a)?" · ↔ stretch":""}${hasEq(a)?"":" · not in your equipment"}</small></button>`).join("")}</div>
           <div class="swsearch"><input type="search" id="swSearch" placeholder="🔎 Search any exercise (e.g. hack squat, cable)" autocomplete="off" autocapitalize="off" enterkeyhint="search" oninput="swapSearch(${i},this.value)"><div id="swRes" class="chips"></div></div>
           <label><input type="checkbox" id="swRemember"> Always use my pick instead of ${esc(it.orig)}</label>
           <div class="altline">Not sure how to do one? ${alts.slice(0,4).map(a=>`<a href="${howTo(a)}" target="_blank" rel="noopener">${esc(a)}</a>`).join(" · ")}</div></div>`:""}
