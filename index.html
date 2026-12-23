@@ -396,8 +396,14 @@
   .frkb{display:flex;flex-direction:column;gap:8px;margin-top:16px}.frkb .btn{margin:0}
   .frkb .btn:first-child{background:var(--purple);color:#fff}
   .px.ro{cursor:default}
-  .mvb{display:flex;flex-direction:column;gap:6px;align-self:center}
-  .mvb button{width:40px;height:34px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 17px var(--ui);border-radius:10px;cursor:pointer}
+  .px.ro .ls,.px.ro .acts,.px.ro .stag{display:none}   /* short rows while reordering, so the whole list fits */
+  .px.ro{padding:7px 0;background:var(--panel)}
+  .px.ro.drag{position:relative;z-index:5;border-radius:12px;border-top-color:transparent;box-shadow:0 8px 24px rgba(0,0,0,.28);background:var(--panel2)}
+  .px.ro.shove{transition:transform .16s ease}
+  .grip{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:20px;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  .px.ro.drag .grip{cursor:grabbing;color:var(--accent-ink)}
+  .mvb{display:flex;gap:5px;align-self:center;align-items:center}
+  .mvb button{width:36px;height:44px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font:700 17px var(--ui);border-radius:10px;cursor:pointer}
   .mvb button:disabled{opacity:.3;cursor:default}
   .rtfile{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:8px 14px;font:600 13.5px var(--ui);color:var(--text);cursor:pointer;margin:0 0 10px;background:var(--panel2)}
   .rtfile input{display:none}
@@ -982,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.55.1";
+const APP_VERSION = "1.56.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -3996,6 +4002,7 @@ function renderPlan(a){
     ${plan.items.length>1?`<div class="ordbar"><button type="button" class="ordb freak" onclick="askFreaky()">🎲 Get freaky</button><button type="button" class="ordb ${reorderOn?"on":""}" onclick="toggleReorder()">${reorderOn?"✓ Done":"↕ Reorder"}</button>${plan.ordered?`<button type="button" class="ordb" onclick="resetOrder()">↺ Reset order</button>`:""}</div>`:""}
     ${(()=>{ if(!plan.ordered) return ""; const main = call==="comp" ? plan.items.findIndex(it=>it.rx && it.rx.kind==="top") : -1;
       return main>0 ? `<div class="src" style="color:var(--warn-ink);margin-top:-2px">Heads up: your main lift (${esc(plan.items[main].name)}) is now #${main+1}, so it'll feel heavier after the others. Weights below are adjusted for the new order; ease off more if form slips.</div>` : `<div class="src" style="margin-top:-2px">Your order for today. Weights are adjusted for where each lift falls. Next time goes back to normal.</div>`; })()}
+    ${reorderOn?`<div class="src" style="margin-top:-2px">Hold ☰ and drag, or tap the arrows. Tap ✓ Done when it looks right.</div>`:""}
     ${plan.items.map((it,i)=>{
       const inPlan=new Set(plan.items.map(x=>x.name.toLowerCase()));
       // Swaps train the same muscle (John, Dec 22: a chest press offered overhead press, pushdowns and face pulls).
@@ -4022,7 +4029,7 @@ function renderPlan(a){
           ${it.st && !/Beat last time/.test(it.txt)?`<div class="ls">Last: ${esc(setsText(it.st.last.sets))} (${nice(it.st.last.date)})</div>`:""}
           ${it.added?`<div class="ls" style="color:var(--ok-ink)">You added this today</div>`:""}
           <div class="acts">${howToBtn(it.name)}${alts.length?`<button type="button" class="swapb ${openSwap===i?"on":""}" onclick="event.stopPropagation();toggleSwap(${i})">⇄ Swap</button>`:""}${!it.isDone?`<button type="button" class="swapb" aria-label="Remove ${esc(it.name)} from today" onclick="event.stopPropagation();${it.added?"removeAdd":"skipToday"}('${jsq(it.orig)}')">✕ Remove</button>`:""}</div></div>
-        ${reorderOn?`<div class="mvb" onclick="event.stopPropagation()"><button type="button" aria-label="Move up" ${i===0?"disabled":""} onclick="moveEx(${i},-1)">↑</button><button type="button" aria-label="Move down" ${i===plan.items.length-1?"disabled":""} onclick="moveEx(${i},1)">↓</button></div>`:`<div class="go">›</div>`}
+        ${reorderOn?`<div class="mvb" onclick="event.stopPropagation()"><button type="button" aria-label="Move up" ${i===0?"disabled":""} onclick="moveEx(${i},-1)">↑</button><button type="button" aria-label="Move down" ${i===plan.items.length-1?"disabled":""} onclick="moveEx(${i},1)">↓</button><span class="grip" aria-hidden="true" onpointerdown="dragEx(event,${i})">☰</span></div>`:`<div class="go">›</div>`}
         ${openSwap===i && !reorderOn?`<div class="alts" onclick="event.stopPropagation()"><div class="chips">${alts.map(a=>`<button type="button" class="${hasEq(a)?"":"na"} ${mineSet.has(a)||loggedSet.has(a)?"mine":""}" onclick="pickSwap(${i},'${jsq(a)}')">${a===it.orig?"↺ Back to ":""}${esc(a)}<small>${mineSet.has(a)?"from your "+esc(plan.split)+" days":loggedSet.has(a)?"you've done this":esc(eqText(a))}${isStretch(a)?" · ↔ stretch":""}${hasEq(a)?"":" · not in your equipment"}</small></button>`).join("")}</div>
           <div class="swsearch"><input type="search" id="swSearch" placeholder="🔎 Search any exercise (e.g. hack squat, cable)" autocomplete="off" autocapitalize="off" enterkeyhint="search" oninput="swapSearch(${i},this.value)"><div id="swRes" class="chips"></div></div>
           <label><input type="checkbox" id="swRemember"> Always use my pick instead of ${esc(it.orig)}</label>
@@ -4060,6 +4067,32 @@ function getFreaky(){
 function moveEx(i, d){
   if(!currentPlan) return; const L=currentPlan.items.map(it=>it.orig), j=i+d; if(j<0 || j>=L.length) return;
   [L[i],L[j]]=[L[j],L[i]]; saveOrder(L); renderCall();
+}
+// Drag ☰ to any spot. The other rows slide out of the way, and the page scrolls near the top and bottom edges.
+function dragEx(ev, i){
+  if(!currentPlan || (ev.button||0)!==0) return; ev.preventDefault();
+  const rows=[...document.querySelectorAll("#planCard .px.ro")], row=rows[i]; if(!row || rows.length!==currentPlan.items.length) return;
+  const sy=()=>window.scrollY, box=rows.map(r=>{ const b=r.getBoundingClientRect(); return {top:b.top+sy(), h:b.height}; });
+  const id=ev.pointerId, y0=ev.clientY+sy(), last=rows.length-1; let y=ev.clientY, to=i, raf=0, live=true;
+  const grip=ev.currentTarget; try{ grip.setPointerCapture(id); }catch(_){}
+  row.classList.add("drag"); rows.forEach(r=>{ if(r!==row) r.classList.add("shove"); });
+  const place=()=>{
+    const min=box[0].top-box[i].top, max=box[last].top+box[last].h-box[i].top-box[i].h;
+    const dy=Math.max(min, Math.min(max, y+sy()-y0)), top=box[i].top+dy, bot=top+box[i].h;
+    to=i; rows.forEach((r,j)=>{ const mid=box[j].top+box[j].h/2; if(j<i && top<mid) to=Math.min(to,j); if(j>i && bot>mid) to=Math.max(to,j); });
+    row.style.transform=`translateY(${dy}px)`;
+    rows.forEach((r,j)=>{ if(j!==i) r.style.transform = j<i && j>=to ? `translateY(${box[i].h}px)` : j>i && j<=to ? `translateY(${-box[i].h}px)` : ""; });
+  };
+  const tick=()=>{ if(!live) return; const hi=110, lo=window.innerHeight-150, v = y<hi ? -Math.min(14,(hi-y)/6) : y>lo ? Math.min(14,(y-lo)/6) : 0;
+    if(v){ const top=box[0].top-hi, end=box[last].top+box[last].h-lo; if(v<0 ? sy()>top : sy()<end){ window.scrollBy(0,v); place(); } } raf=requestAnimationFrame(tick); };
+  const move=e=>{ if(e.pointerId!==id) return; y=e.clientY; place(); };
+  const end=e=>{ if(e.pointerId!==id) return; live=false; cancelAnimationFrame(raf);
+    grip.removeEventListener("pointermove",move); grip.removeEventListener("pointerup",end); grip.removeEventListener("pointercancel",end);
+    rows.forEach(r=>{ r.classList.remove("drag","shove"); r.style.transform=""; });
+    if(e.type==="pointerup" && to!==i && currentPlan){ const L=currentPlan.items.map(it=>it.orig); L.splice(to,0,L.splice(i,1)[0]); saveOrder(L); renderCall(); } };
+  grip.addEventListener("pointermove",move); grip.addEventListener("pointerup",end); grip.addEventListener("pointercancel",end);
+  if(navigator.vibrate) try{ navigator.vibrate(8); }catch(_){}
+  raf=requestAnimationFrame(tick);
 }
 function toggleReorder(){ reorderOn=!reorderOn; openSwap=null; renderCall(); }
 function resetOrder(){ saveOrder(null); reorderOn=false; toast("Back to the planned order"); renderCall(); }
