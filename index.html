@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.0";
+const APP_VERSION = "1.56.1";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2285,8 +2285,11 @@ function typicalSets(name, before, split){   // working sets you did last time o
   let ss=sessions(name).filter(s=>s.date<before); if(ss.some(s=>!deloadOn(s.date))) ss=ss.filter(s=>!deloadOn(s.date));
   if(!ss.length) return null;
   const same = split ? ss.filter(s=>splitOfDate(s.date)===split) : [];
-  const last = (same.length ? same : ss)[(same.length ? same : ss).length-1];
-  return Math.min(10, last.sets.reduce((a,e)=>a+(e.s||1),0));
+  const use = same.length ? same : ss, count = x => x.sets.reduce((a,e)=>a+(e.s||1),0), last=use[use.length-1], n=count(last);
+  // One short day (log review #4: 1 set of calves when time ran out) isn't the new normal: go back to the time before, up to 3 sets.
+  // Two short days in a row, or feedback asking for less, means you meant it.
+  if(same.length>1 && n<3){ const f=feedback[last.date]||{}; if(f.vol!=="less" && f.vol!=="lessEx") return Math.max(n, Math.min(3, count(same[same.length-2]))); }
+  return Math.min(10, n);
 }
 // Double progression on your own exercises: same weight, one more rep than last time.
 // Hit 15 reps and the weight goes up while the reps drop back.
@@ -2370,6 +2373,12 @@ function dayMus(split){ const m=new Set(splitMuscles(split)); (routineOf(split)|
   [...tmplFor(split,"hyper"), ...tmplFor(split,"comp")].forEach(n=>primaryMus(n).forEach(k=>m.add(k)));
   if(m.has("glutes") || m.has("hams")){ m.add("adductors"); m.add("abductors"); }   // a hip day looks after the inner and outer hip too
   return m; }
+function coreMus(split){   // the muscles a day is built on: your picks, else the ones in its name ("Chest / Biceps")
+  const d=splitDays().find(x=>x.name===split);
+  if(d && Array.isArray(d.mus) && d.mus.length) return {picked:true, list:d.mus.filter(k=>k!=="cardio")};
+  const w=String(split||"").toLowerCase().split(/[^a-z]+/);
+  return {picked:false, list:MUSCLES.filter(([k,l])=>w.includes(k) || w.includes(String(l).toLowerCase())).map(m=>m[0])};
+}
 function gapFill(split, date, call, names, pool, fb){
   if(isLightDay(split) || deloadOn(date) || (fb && (fb.vol==="lessEx"||fb.vol==="less"))) return [];
   const first=Object.keys(lifts).filter(d=>liftEntries(d).length).sort()[0]; if(!first || dayDiff(first,date)<6) return [];
@@ -2377,13 +2386,17 @@ function gapFill(split, date, call, names, pool, fb){
   const planned=k=>names.reduce((a,n)=>a+(musclesOf(n)[k]>=1?1:0),0);
   let soon=new Set(); try{ weekPlan(date).days.slice(1,3).filter(x=>x.train && x.split).forEach(x=>splitMuscles(x.split).forEach(k=>soon.add(k))); }catch(_){}
   const cands=[];
-  [...cover].forEach(k=>{ if(W[k]<5 && !planned(k) && !soon.has(k)) cands.push({mus:k, rank:GAP_RANK[k]||3, cur:W[k], why:`${MUS_LABEL[k]} ${k==="back"||k==="chest"?"has":"have"} had ${fmtSub(W[k])} set${Math.round(W[k])===1?"":"s"} in the last 7 days`}); });
+  // A muscle the day is named for (or that you tapped for it) is never missing just because last time ended early.
+  const core=coreMus(split), days=Object.keys(lifts).filter(d=>d<date && liftEntries(d).length && splitOfDate(d)===split && !(lifts[d]&&lifts[d].shared)).sort().reverse();
+  const lacked=(d,k)=>!!d && !liftEntries(d).some(e=>musclesOf(e.name)[k]>=1);
+  core.list.forEach(k=>{ if(!planned(k) && lacked(days[0],k) && (core.picked || !lacked(days[1],k))) cands.push({mus:k, core:true, rank:0, cur:W[k], why:`${MUS_LABEL[k]} ${k==="back"||k==="chest"?"is":"are"} part of your ${split} day, and last time ended without any`}); });
+  [...cover].forEach(k=>{ if(cands.some(c=>c.core && c.mus===k)) return; if(W[k]<5 && !planned(k) && !soon.has(k)) cands.push({mus:k, rank:GAP_RANK[k]||3, cur:W[k], why:`${MUS_LABEL[k]} ${k==="back"||k==="chest"?"has":"have"} had ${fmtSub(W[k])} set${Math.round(W[k])===1?"":"s"} in the last 7 days`}); });
   const subWhy={lats:"lats",upper:"upper back",side:"side delts",rear:"rear delts"};
   if(cover.has("back") && W.back>=4){ [["lats",S.lats],["upper",S.upper]].forEach(([sb,v])=>{ if(v<0.25*W.back && !names.some(n=>((subFrac(n).back||{})[sb]||0)>=0.5)) cands.push({mus:"back", sub:sb, rank:2, cur:v, why:`your ${subWhy[sb]} got ${fmtSub(v)} of ${fmtSub(W.back)} back sets this week`}); }); }
   if(cover.has("shoulders") && W.shoulders>=4){ [["side",S.side,0.25,6],["rear",S.rear,0.15,4]].forEach(([sb,v,f,cap])=>{ if(v<f*W.shoulders && v<cap && !names.some(n=>((subFrac(n).shoulders||{})[sb]||0)>=0.5)) cands.push({mus:"shoulders", sub:sb, rank:2, cur:v, why:`your ${subWhy[sb]} got ${fmtSub(v)} direct sets this week`}); }); }
   const out=[], have=[...names];
   cands.sort((a,b)=>a.rank-b.rank || a.cur-b.cur).forEach(c=>{
-    if(out.length>=(call==="comp"?1:2) || out.some(o=>o.mus===c.mus)) return;
+    if((!c.core && out.length>=(call==="comp"?1:2)) || out.some(o=>o.mus===c.mus)) return;
     const ex=exForMuscle(c.mus, have, pool, c.sub); if(!ex) return;
     have.push(ex); out.push({...c, name:ex});
   });
