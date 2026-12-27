@@ -67,10 +67,11 @@ def test_link_opened_before_setup_waits_for_her(page, server, ctx):
     page.wait_for_function("document.getElementById('shareBody').innerText.includes('Home Screen')")
     assert "Home Screen" in page.inner_text("#shareBody")
     assert "#w=" in page.evaluate("localStorage.getItem('tc.pendingShare')")
-    assert "#w=" not in page.url
+    assert "#w=" in page.url                                        # copying the address still carries the workout
     page.evaluate("closeSheet()")
     finish_setup(page)
     assert "#w=" in page.evaluate("shareDraft")
+    assert "#w=" not in page.url
 
 
 def test_bad_links_and_restore(page):
@@ -89,3 +90,30 @@ def test_fresh_load_from_link_opens_it(page, server, ctx):
     assert pg2.input_value("#shareIn").endswith(enc)
     pg2.click("#shareBody button:has-text('Use this workout')")
     pg2.wait_for_function("currentPlan && currentPlan.shared && currentPlan.items[0].name==='Leg Press'")
+
+
+def test_any_part_of_the_message_works(page):
+    """John's wife, Dec 27: 'That doesn't look like a workout link'."""
+    link_from_him(page)
+    msg = page.evaluate("shareMessage()")
+    full = page.evaluate("parseShared(shareLink())")
+    P = lambda t: page.evaluate("t=>parseShared(t)", t)
+    listing = msg.split("\n\n")[0]
+    link = msg.split("\n")[-1]
+    assert P(msg) == full and P(link) == full
+    assert P(listing) == full                                             # the written list alone, max included
+    assert P(link[:80] + "\n" + link[80:160] + " \n" + link[160:]) == full   # wrapped over lines
+    assert P(link.replace("#w=", "%23w%3D")) == full                      # percent-encoded
+    assert P(link[:200]) is None                                          # cut off
+    # each problem says what to do
+    why = lambda t: page.evaluate("t=>shareProblem(t)", t)
+    assert "cut off" in why(link[:200])
+    assert "address" in why("https://johnellis420.github.io/todays-call/")
+    assert "without its link" in why("Lift with me: Quads (10 exercises). In Today's Call…")
+    page.evaluate("openShare()")
+    page.fill("#shareIn", "https://johnellis420.github.io/todays-call/")
+    page.click("#shareBody button:has-text('Use this workout')")
+    assert page.locator("#shareErr").is_visible()
+    page.fill("#shareIn", listing)
+    page.click("#shareBody button:has-text('Use this workout')")
+    page.wait_for_function("currentPlan && currentPlan.shared")

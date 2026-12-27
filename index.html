@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.1";
+const APP_VERSION = "1.56.2";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1396,7 +1396,7 @@ function openSheet(id){
   cancelAnimationFrame(sheetRaf); sheetRaf=requestAnimationFrame(()=>{ if(sheetOpen===id) el.classList.add("on"); }); const b=el.querySelector(".sdone"); if(b) b.focus();
 }
 function closeSheet(){
-  if(!sheetOpen) return; cancelAnimationFrame(sheetRaf); const el=document.getElementById(sheetOpen); sheetOpen=null;
+  if(!sheetOpen) return; cancelAnimationFrame(sheetRaf); const el=document.getElementById(sheetOpen); if(sheetOpen==="shShare" && profile) dropShareHash(); sheetOpen=null;
   el.classList.remove("on"); document.body.classList.remove("sheeted");
   setTimeout(()=>{ if(!el.classList.contains("on") && sheetOpen!==el.id) el.classList.add("hide"); }, 220);
   if(sheetFrom && sheetFrom.focus) sheetFrom.focus();
@@ -4174,9 +4174,31 @@ function cleanShared(d){
   if(typeof d.as==="string") o.as=d.as.slice(0,30);
   return o;
 }
+// Reads a shared workout from whatever got pasted: the link (even split over lines or percent-encoded), or the written list in the message.
 function parseShared(txt){
-  const m=String(txt||"").match(/[#&?]w=([A-Za-z0-9_-]{8,8000})/); if(!m) return null;
-  try{ return cleanShared(JSON.parse(b64uDec(m[1]))); }catch(_){ return null; }
+  const t=String(txt||"").replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g,"").replace(/%23w(=|%3D)/ig,"#w=");
+  const m=t.match(/[#&?]w=([\s\S]+)/);
+  if(m){
+    const tries=[(m[1].match(/^[A-Za-z0-9_-]+/)||[""])[0], (m[1].replace(/\u2014/g,"--").replace(/\s+/g,"").match(/^[A-Za-z0-9_-]+/)||[""])[0]];
+    for(const x of tries){ if(x.length<8 || x.length>8000) continue; try{ const o=cleanShared(JSON.parse(b64uDec(x))); if(o) return o; }catch(_){} }
+  }
+  return parseSharedText(t);
+}
+function parseSharedText(t){
+  const i=[]; let u="lb";
+  t.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\W*\d+[.)]\s+(.+):\s*(\d+)\s+sets?\b(?:.*?~\s*(\d+)\s*(lb|kg))?/i); if(m){ i.push({n:m[1], s:+m[2], e:m[3]?+m[3]:0}); if(m[4]) u=m[4].toLowerCase(); } });
+  if(!i.length) return null;
+  const h=t.match(/^\W*(.+?) workout \((heavy|volume)\)(?: from (.+?))?\s*$/im);
+  return cleanShared({t:h?h[1]:"Shared workout", c:h&&/heavy/i.test(h[2])?"comp":"hyper", from:h&&h[3]?h[3]:"", u, i});
+}
+// Why a paste didn't work, in words that say what to do next.
+function shareProblem(txt){
+  const t=String(txt||"").trim();
+  if(!t) return "Nothing pasted yet. Copy the message they sent, then paste it here.";
+  if(/[#&?]w=|%23w/i.test(t)) return "That link got cut off. Ask them to share it again, then copy the whole message.";
+  if(/todays-call/i.test(t)) return "That's the app's address without the workout in it. Copy it from the text message they sent, not from Safari's address bar.";
+  if(/^Lift with me/i.test(t)) return "That's the message without its link. Update both phones, then ask them to share it again.";
+  return "There's no workout in that. Copy the whole message they sent and paste it here.";
 }
 function sharePayload(){
   const P=currentPlan; if(!P || !P.items || !P.items.length) return null;
@@ -4185,13 +4207,20 @@ function sharePayload(){
   if(prefs.shareName) o.from=prefs.shareName;
   return o;
 }
+// The message has the workout written out AND the link, so copying either part works.
+function shareMessage(){
+  const p=sharePayload(); if(!p) return "";
+  return `${p.t} workout (${p.c==="comp"?"heavy":"volume"})${p.from?` from ${p.from}`:""}\n`+
+    p.i.map((x,k)=>`${k+1}. ${x.n}: ${x.s} set${x.s===1?"":"s"}${x.e?`, my max ~${x.e} ${p.u}`:""}`).join("\n")+
+    `\n\nIn Today's Call, tap "Workout with someone" and paste this message. It sets the weights to you.\n${shareLink()}`;
+}
 const shareLink = () => { const p=sharePayload(); return p ? location.origin+location.pathname+"#w="+b64uEnc(JSON.stringify(p)) : ""; };
 let shareDraft="", shareShown="";
 async function shareWorkout(){
   const url=shareLink(); if(!url){ toast("No workout planned today to share"); return; }
-  const text=`Lift with me: ${currentPlan.split} (${currentPlan.items.length} exercises). In Today's Call, tap "Workout with someone" and paste this link. It sets the weights to you.`;
-  try{ if(navigator.share){ await navigator.share({title:"Today's workout", text, url}); return; } }catch(e){ if(e && e.name==="AbortError") return; }
-  try{ await navigator.clipboard.writeText(text+"\n"+url); toast("Copied. Paste it in a text"); }catch(_){ shareShown=url; renderShareSheet(); }
+  const text=shareMessage();
+  try{ if(navigator.share){ await navigator.share({text}); return; } }catch(e){ if(e && e.name==="AbortError") return; }
+  try{ await navigator.clipboard.writeText(text); toast("Copied. Paste it in a text"); }catch(_){ shareShown=url; renderShareSheet(); }
 }
 // Their split day that trains the most of the same muscles (ties go to the day they had planned).
 function bestSplitFor(items, date){
@@ -4211,17 +4240,17 @@ function saveShared(date, v){
     const L={...lifts, [date]:{...lifts[date]}}; if(v){ L[date].split=v.as; L[date].shared=true; } else delete L[date].shared; if(store(KEYS.lifts,L)) lifts=L; }
 }
 function useShared(txt){
-  const sh=parseShared(txt); if(!sh){ toast("That doesn't look like a workout link. Copy the whole link and try again"); return false; }
+  const sh=parseShared(txt); if(!sh){ const e=document.getElementById("shareErr"), m=shareProblem(txt); if(e){ e.textContent=m; e.classList.remove("hide"); } else toast(m); return false; }
   const today=localDate(new Date()); form.date=today;
   const as=bestSplitFor(sh.i, today); delete sh.as;
-  saveShared(today, {...sh, as}); shareDraft=""; try{ localStorage.removeItem("tc.pendingShare"); }catch(_){}
+  saveShared(today, {...sh, as}); shareDraft=""; dropShareHash(); try{ localStorage.removeItem("tc.pendingShare"); }catch(_){}
   showAnyway=true; closeSheet(); showView("today"); renderCall();
   toast(`${sh.from?sh.from+"'s":"Shared"} ${sh.t} workout is today's plan. Counts as your ${as} day`);
   return true;
 }
 function setSharedAs(sp){ const d=localDate(new Date()), x=sharedOn(d); if(!x || !SPLIT().includes(sp)) return; saveShared(d, {...x, as:sp}); renderShareSheet(); renderCall(); toast(`Counts as your ${sp} day`); }
 function stopShared(){ const d=localDate(new Date()); if(!sharedOn(d)) return; saveShared(d, null); renderShareSheet(); renderCall(); toast("Back to your own plan"); }
-async function pasteShare(){ try{ const t=await navigator.clipboard.readText(); const el=document.getElementById("shareIn"); if(el) el.value=t; shareDraft=t; if(parseShared(t)) useShared(t); else toast("No workout link on the clipboard"); }catch(_){ toast("Long-press the box and tap Paste"); } }
+async function pasteShare(){ try{ const t=await navigator.clipboard.readText(); const el=document.getElementById("shareIn"); if(el) el.value=t; shareDraft=t; useShared(t); }catch(_){ toast("Long-press the box and tap Paste"); } }
 function openShare(){ renderShareSheet(); openSheet("shShare"); }
 function renderShareSheet(){
   const el=document.getElementById("shareBody"); if(!el) return;
@@ -4245,14 +4274,16 @@ function renderShareSheet(){
       ${currentPlan&&currentPlan.items.length?"":`<div class="hint">Check in first so there's a plan to share.</div>`}
       ${shareShown?`<div class="hint" style="margin-top:8px;word-break:break-all">Copy this link and send it: ${esc(shareShown)}</div>`:""}</div>
     <div class="card"><label class="l" for="shareIn">Got one from someone?</label>
-      <div class="hint" style="margin-top:2px">Copy the link from their text and paste it here.</div>
-      <textarea class="fbnote" id="shareIn" rows="3" placeholder="Paste the link" style="margin-top:8px" oninput="shareDraft=this.value">${esc(shareDraft)}</textarea>
+      <div class="hint" style="margin-top:2px">In your texts, hold down on their message, tap <b>Copy</b>, then paste it here. The list or the link both work.</div>
+      <textarea class="fbnote" id="shareIn" rows="3" placeholder="Paste their message or link" autocorrect="off" autocapitalize="off" spellcheck="false" style="margin-top:8px" oninput="shareDraft=this.value;document.getElementById('shareErr').classList.add('hide')">${esc(shareDraft)}</textarea>
+      <div id="shareErr" class="hint hide" role="alert" style="color:var(--comp-ink);font-weight:600;margin-top:6px"></div>
       <div class="row" style="gap:8px;margin-top:8px">${navigator.clipboard&&navigator.clipboard.readText?`<button type="button" class="btn ghost" onclick="pasteShare()">Paste</button>`:""}<button type="button" class="btn" onclick="useShared(document.getElementById('shareIn').value)">Use this workout</button></div></div>`;
 }
+function dropShareHash(){ if(/[#&]w=/.test(location.hash)) try{ history.replaceState(null,"",location.pathname+location.search); }catch(_){} }
 function handleShareHash(){
   if(!/[#&]w=/.test(location.hash)) return;
-  const url=location.href; try{ history.replaceState(null,"",location.pathname+location.search); }catch(_){}
-  if(!parseShared(url)){ toast("That workout link didn't come through whole. Ask them to send it again"); return; }
+  const url=location.href;   // the workout stays in the address until it's used, so copying the address works too
+  if(!parseShared(url)){ dropShareHash(); toast("That workout link didn't come through whole. Ask them to send it again"); return; }
   if(!profile){ try{ localStorage.setItem("tc.pendingShare", url); }catch(_){} openShare(); return; }
   shareDraft=url; openShare();
 }
@@ -4812,7 +4843,7 @@ function finishSetup(){
   draft=null; suStep=0; applyUnits(); syncFuelInputs(); showView("today");
   badgeState={earned:{}, init:false}; checkBadges();   // start fresh so the first workout gets celebrated
   openGuide(false, "You're set. Do your first check-in ☀️");
-  try{ const ps=localStorage.getItem("tc.pendingShare"); if(ps){ shareDraft=ps; localStorage.removeItem("tc.pendingShare"); } }catch(_){}
+  try{ const ps=localStorage.getItem("tc.pendingShare"); if(ps){ shareDraft=ps; localStorage.removeItem("tc.pendingShare"); } dropShareHash(); }catch(_){}
 }
 function stopWeekly(){ delete profile.weekdays; store(KEYS.profile,profile); renderSettings(); toast("Weekly schedule off. Your split rotates again"); }
 function renderSettings(){
