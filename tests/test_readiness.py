@@ -177,3 +177,24 @@ def test_heavy_called_day_counts_heavy(page):
         {{id: 'b', name: 'Incline DB Press', w: 70, r: 10, s: 3}}, {{id: 'c', name: 'Cable Fly', w: 30, r: 12, s: 3}}]}};
       store(KEYS.logs, logs); store(KEYS.lifts, lifts); }})()""")
     assert page.evaluate(f"sessionKind('{TODAY}')") == "heavy"
+
+
+def test_a_week_with_nothing_heavy_brings_the_bar_down(page):
+    """John, Dec 30: seven volume days in a row; scored 78 with the bar at 82."""
+    prep(page, days=6)
+    page.evaluate(f"""(() => {{ const S=profile.split.map(d=>d.name), sp=plannedSplit('{TODAY}'), other=S.find(x=>x!==sp);
+      for(let i=1;i<=10;i++) if(i!==7) logs[shift('{TODAY}',-i)]={{date:shift('{TODAY}',-i),sleepH:7.5,sleepQ:4,sore:2,energy:4,score:92,call:'hyper'}};
+      [2,3,5,6,8].forEach(i=>lifts[shift('{TODAY}',-i)]={{split:other,entries:[{{id:'v'+i,name:'Barbell Bench Press',w:135,r:10,s:3}}]}});
+      prefs.dayPlan={{'{TODAY}':sp}}; lifts[shift('{TODAY}',-6)].split=sp; window.SP=sp;
+      store(KEYS.logs,logs); store(KEYS.lifts,lifts); store(KEYS.prefs,prefs); }})()""")
+    a = call_for(page)
+    assert a["score"] < a["bar"] and a["call"] == "comp", (a["score"], a["bar"], a["why"])
+    assert any("No heavy day" in w[0] for w in a["why"])
+    assert call_for(page, sore=4)["call"] != "comp"                      # too sore
+    assert call_for(page, sleep=5, q=2, energy=2)["call"] != "comp"     # rough morning
+    # something heavy this week: back to the normal bar
+    page.evaluate(f"lifts[shift('{TODAY}',-3)].entries[0].r=4; store(KEYS.lifts,lifts)")
+    assert call_for(page)["call"] == "hyper"
+    # the last day of this split was heavy: never two in a row
+    page.evaluate(f"lifts[shift('{TODAY}',-3)].entries[0].r=10; lifts[shift('{TODAY}',-8)].split=SP; lifts[shift('{TODAY}',-6)].split=lifts[shift('{TODAY}',-5)].split; lifts[shift('{TODAY}',-8)].entries[0].r=4; store(KEYS.lifts,lifts)")
+    assert call_for(page)["call"] == "hyper"

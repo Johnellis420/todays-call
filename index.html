@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.2";
+const APP_VERSION = "1.56.3";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1332,11 +1332,13 @@ function heavyRule(date, split, G){
   // Balance per split day: never two heavy in a row, and due for heavy after two volume sessions in a row.
   const sameRecent=trainedDays.filter(d=>trainedOn(d)===split).slice(0,2).map(sessionKind);
   const due = sameRecent.length===2 && sameRecent.every(k=>k==="volume");
+  // Gone a whole week of training with nothing heavy (John, Dec 30: 7 volume days in a row, 78 against a bar of 82): a decent morning is enough.
+  const wk=trainedDays.filter(d=>d>=shift(date,-7)), dry = wk.length>=4 && !wk.some(d=>sessionKind(d)==="heavy");
   let block=null, hard=false;
   if(newLifter(date)){ block="Your first 4 weeks: moderate weights while you learn the lifts"; hard=true; }
   else if(lastSame && sessionKind(lastSame)==="heavy"){ block=`Last ${split} day (${nice(lastSame)}) was heavy, so this one builds volume`; hard=true; }
   else if(heavyWeek>=cap && !due) block=`${heavyWeek} heavy day${heavyWeek===1?"":"s"} in the last week already <span class="pv">(max ${cap})</span>`;
-  return {bar, typ, block, hard, due: due && !hard};
+  return {bar, typ, block, hard, due: due && !hard, dry: dry && !hard, lastSame};
 }
 function assess(f){
   if(typeof f.sleepH!=="number" || f.sleepQ==null || f.sore==null || f.energy==null) return null;
@@ -1370,6 +1372,7 @@ function assess(f){
   if(forceRest || s<G.rest || (f.sore===5 && f.energy<=2)) call="rest";
   else if(s>=bar && f.sore<=3 && !H.block) call="comp";
   else if(H.due && s>=G.heavy && f.sore<=3){ call="comp"; why.push([`Due: your last 2 ${esc(split)} days were volume days`,"Heavy day","pos"]); }
+  else if(H.dry && H.lastSame && s>=G.heavy && f.sore<=3){ call="comp"; why.push(["No heavy day in the last 7 days","Heavy day","pos"]); }
   else call="hyper";
   if(call!=="comp" && s>=bar && f.sore<=3 && H.block) why.push([H.block,"Volume day",""]);
   if(call!=="comp" && call!=="rest" && H.due && !(s>=G.heavy && f.sore<=3)) why.push([`Due for a heavy ${esc(split)} day, but not today <span class="pv">(needs ${G.heavy}+ and soreness 3 or less)</span>`,"Volume day",""]);
