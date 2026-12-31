@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.4";
+const APP_VERSION = "1.56.5";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1698,7 +1698,7 @@ function assistProg(top, feel){
   const mk=(na, reps, note)=>({w:B-na, reps, note});
   if(feel==="much") return mk(a, r, `Last time felt like too much: match ${a} ${U()} assist × ${r}.`);
   if(feel==="easy" && a>0){ const na=Math.max(0,a-step); return mk(na, r, na>0 ? `Felt too easy: drop to ${na} ${U()} of assistance for ${r}.` : `Felt too easy: try it with no assistance.`); }
-  if(r>=12 && a>0){ const na=Math.max(0,a-step), nr=Math.max(6,r-4); return mk(na, nr, na>0 ? `You hit ${r}. Drop to ${na} ${U()} of assistance and work back up from ${nr}.` : `You hit ${r} with just ${a} ${U()} of help. Try it with no assistance for ${nr}.`); }
+  if(r>=12 && a>0){ const na=Math.max(0,a-step), nr=Math.max(VOL_MIN,r-4); return mk(na, nr, na>0 ? `You hit ${r}. Drop to ${na} ${U()} of assistance and work back up from ${nr}.` : `You hit ${r} with just ${a} ${U()} of help. Try it with no assistance for ${nr}.`); }
   return mk(a, Math.min(30,r+1), `Beat last time: ${a>0?a+" "+U()+" assist":"no assist"} × ${r} → aim for ${r+1}. Less assistance = stronger.`);
 }
 
@@ -2302,6 +2302,7 @@ function warmRamp(name, top){
   const out=[...(bar && bar<top*0.5 ? [[bar,10]] : []), ...steps].filter((x,i,a)=>i===0 || x[0]>a[i-1][0]);
   return out.map(([w,r])=>`${fmtW(w)}×${r}`).join(", ")+` ${U()}`;
 }
+const VOL_MIN=10;   // volume days: loaded lifts never aim below 10 reps
 function rxFor(call, idx, sets, name){
   const n = sets || 3;
   if(call==="comp"){
@@ -2309,7 +2310,6 @@ function rxFor(call, idx, sets, name){
     if(name ? isCompound(name) : idx===1) return {label:`${n} × 6–8`, reps:7, rir:2, sets:n};
     return {label:`${n} × 10–12`, reps:11, rir:2, sets:n};
   }
-  if(idx===0) return {label:`${n} × 8–10`, reps:9, rir:2, sets:n};
   if(idx<=2)  return {label:`${n} × 10–12`, reps:11, rir:2, sets:n};
   return {label:`${n} × 12–15`, reps:13, rir:2, sets:n};
 }
@@ -2331,7 +2331,7 @@ function progression(top, feel){
   if(feel==="much") return {w, reps:r, note: w>0 ? `Last time felt like too much: match ${fmtW(w)}×${r} today.` : `Last time felt like too much: match ${r} reps today.`};
   if(feel==="easy" && w>0){ const nw=Math.round((w+inc)*100)/100; return {w:nw, reps:r, note:`Last time felt too easy: up to ${nw} ${U()} for ${r}.`}; }
   if(w>0 && r>=15){
-    const nw=Math.round((w+inc)*100)/100, nr=Math.max(6, r-4);
+    const nw=Math.round((w+inc)*100)/100, nr=Math.max(VOL_MIN, r-4);
     return {w:nw, reps:nr, note:`You hit ${r} last time. Go up to ${nw} ${U()} and work back up from ${nr}.`};
   }
   return {w, reps:Math.min(30, r+1), note: w>0 ? `Beat last time: ${fmtW(w)}×${r} → aim for ${r+1}.` : `Beat last time: ${r} reps → aim for ${r+1}.`};
@@ -2469,9 +2469,11 @@ function buildPlan(date, split, call){
     let prog=null, heavyRef=null;
     if(p.mine && call!=="comp" && st && name===orig){
       const ss=sessions(name).filter(s=>s.date<date && !deloadOn(s.date)), lastS=ss[ss.length-1]||st.last;
-      // A session's volume work = its heaviest set with 8+ reps, so one heavy single (205×1) next to 155×12 sets
-      // still counts as a volume session and progresses from the 155×12.
-      const volTop = x => { if(!(x.top.w>0) || isAssisted(name)) return x.top; const v=x.sets.filter(e=>e.r>=8); return v.length ? v.reduce((a,e)=>(e.w>a.w||(e.w===a.w&&e.r>a.r))?e:a, v[0]) : null; };
+      // A session's volume work = its heaviest set with 10+ reps, so one heavy single (205×1) next to 155×12 sets
+      // still counts as a volume session and progresses from the 155×12. It was 8+, which let a heavy day's 170×8
+      // set the next volume day at 170×9 (John, Dec 31: "shouldn't it be more reps and less weight?").
+      const volTop = x => { if(!(x.top.w>0)) return x.top; const v=x.sets.filter(e=>e.r>=VOL_MIN && e.w*(1+e.r/30)>=0.85*x.best);   // not a light first set: 90×12 before 140×8s
+         return v.length ? v.reduce((a,e)=>(e.w>a.w||(e.w===a.w&&e.r>a.r))?e:a, v[0]) : null; };
       const vol=[...ss].reverse().find(s=>volTop(s));
       const ref = volTop(lastS) ? lastS : (vol && dayDiff(vol.date,date)<=42 ? vol : null);
       if(ref){ const t=volTop(ref); prog = isAssisted(name) ? assistProg(t, fb && fb.feel) : progression(t, fb && fb.feel); if(ref!==lastS) prog.note+=` (from your last volume day, ${nice(ref.date)})`; }
@@ -2486,7 +2488,7 @@ function buildPlan(date, split, call){
     } else if(st && st.e1>0){
       w=wFor(st.e1, rx.reps, rx.rir);
       // Coming off a heavy session: size it from THAT session (the one we name), not the best of the last three,
-      // and never at or above the heavy set itself. 170×5 → about 145 for 8–10.
+      // and never at or above the heavy set itself. 170×5 → about 140 for 10–12.
       if(heavyRef){ w=Math.min(wFor(heavyRef.e1, rx.reps, rx.rir), roundW(heavyRef.top.w*0.9)); }
       if(fb && call==="comp" && p.mine){ if(fb.feel==="easy") w=roundW(w*1.025); if(fb.feel==="much") w=roundW(w*0.95); }
       if(isFixedBar(name)){ const st2=U()==="kg"?5:10; w=Math.max(st2, Math.round(w/st2)*st2); }
@@ -2494,7 +2496,7 @@ function buildPlan(date, split, call){
         if((p.leads||[]).length>1 && backPart(name)) txt+=`<div class="ls" style="color:var(--ok-ink)">Your heavy lift for ${backPart(name)==="lats"?"lats":"upper back"}.</div>`;
         txt+=`<div class="ls">Warm up first: ${warmRamp(name,w)}</div>`; }
       else txt=`${rx.label} @ <b>${wDisp(name,w)}</b>`;
-      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">Last time was heavy (${fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
+      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">${heavyRef.top.r<=7?"Last time was heavy":"Last time"} (${isAssisted(name)?wDisp(name,heavyRef.top.w)+" ":fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
     } else if(st && st.e1===0){
       bw=true; const r=Math.max(3, st.maxReps-rx.rir);
       txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight (add weight if that's easy)`;
@@ -3301,11 +3303,11 @@ function previewRoutine(prefix){
   out.innerHTML=`<div class="sgh" style="margin-top:14px">Your week · ${R.length} training day${R.length===1?"":"s"}</div>
     ${R.map((d,i)=>`<div class="sg"><div class="rtn"><span>${d.wk!=null?WKNAME[d.wk].slice(0,3):i+1}</span><input type="text" maxlength="30" value="${esc(keep?curSplit[i].name:d.name)}" data-i="${i}" class="rtname" aria-label="Day name"></div>
       <ul class="rtl">${d.info.map(x=>`<li>${esc(x.name)}<small>${esc(x.from)}</small></li>`).join("")}</ul>
-      ${(()=>{ const c=d.ex.filter(isCompound).length, h=Math.min(d.ex.length, Math.max(Math.min(c,3)+Math.min(d.ex.length-c,2), Math.min(3,d.ex.length))); return `<div class="sgm" style="margin:2px 0 6px">💪 Hypertrophy days: all ${d.ex.length} at 8–15 reps · 🏋️ Heavy days: ${h} exercises, ${c?"a top set of 5, then ":""}5–8 reps</div>`; })()}</div>`).join("")}
+      ${(()=>{ const c=d.ex.filter(isCompound).length, h=Math.min(d.ex.length, Math.max(Math.min(c,3)+Math.min(d.ex.length-c,2), Math.min(3,d.ex.length))); return `<div class="sgm" style="margin:2px 0 6px">💪 Hypertrophy days: all ${d.ex.length} at 10–15 reps · 🏋️ Heavy days: ${h} exercises, ${c?"a top set of 5, then ":""}5–8 reps</div>`; })()}</div>`).join("")}
     ${extra.length?`<div class="hint" style="margin-top:0">${extra.map(esc).join(" · ")}</div>`:""}
     ${wkAll?`<label class="tog" style="margin-top:6px"><input type="checkbox" id="rtWk" checked> Follow these weekdays every week (${R.map(d=>WKNAME[d.wk].slice(0,3)+" "+esc(d.name)).join(", ")}). Other days are rest days.</label>`:""}
     ${keep?`<label class="tog" style="margin-top:2px"><input type="checkbox" id="rtKeep" checked onchange="rtKeepNames(this.checked)"> Keep my current day names, so each day keeps its history</label>`:""}
-    <div class="hint">Your routine is a pump-style day, so the app splits it two ways. On <b>hypertrophy</b> days you do the whole list for 8–15 reps. On <b>heavy</b> days it trims to the main compound lifts, heavier for 5–8 reps, and the rest wait under ⇄ Swap. Your readiness picks which kind of day you get, so you stop doing the same thing every day. Every exercise starts at 3 sets. Picks fit your equipment, and the same muscle on two days gets different exercises. After you log a day, the plan follows what you actually did. Use ⇄ Swap on Today to change any pick.</div>
+    <div class="hint">Your routine is a pump-style day, so the app splits it two ways. On <b>hypertrophy</b> days you do the whole list for 10–15 reps. On <b>heavy</b> days it trims to the main compound lifts, heavier for 5–8 reps, and the rest wait under ⇄ Swap. Your readiness picks which kind of day you get, so you stop doing the same thing every day. Every exercise starts at 3 sets. Picks fit your equipment, and the same muscle on two days gets different exercises. After you log a day, the plan follows what you actually did. Use ⇄ Swap on Today to change any pick.</div>
     <button class="btn" style="height:46px;font-size:15px;margin-top:10px" onclick="applyRoutine()">Use this routine</button>`;
 }
 function rtKeepNames(on){ if(!rtPreview) return; const cs=profile.split; document.querySelectorAll(`#${rtPreview.prefix}RtOut .rtname`).forEach((inp,i)=>{ inp.value = on ? cs[i].name : rtPreview.days[i].name; }); }
@@ -4082,7 +4084,7 @@ function renderPlan(a){
           <div class="altline">Not sure how to do one? ${alts.slice(0,4).map(a=>`<a href="${howTo(a)}" target="_blank" rel="noopener">${esc(a)}</a>`).join(" · ")}</div></div>`:""}
       </div>`; }).join("")}
     ${extrasBlock(plan)}
-    <div class="hint">${isCardioOnly(a.split)?"Log it under Lifts → Cardio (or tap the row above); it counts as this day. Want some lifting too? Use ＋ Add an exercise.":isLightDay(a.split)&&!isCardioDay(a.split)?"Controlled reps, stop with 1–2 left. Rest 45–60 sec. Abs recover fast, so these can go on any day too.":isCardioDay(a.split)?"Abs: controlled reps, stop with 1–2 left. Rest 45–60 sec. Log cardio under Lifts → Cardio; it counts as this day.":call==="comp"?"Stop each set with 1–2 reps left. Rest 2–3 min on the top set.":plan.mine?"Beat last time with clean form. If it turns into a grind, matching last time is a win. Rest 60–90 sec.":"Stop each set with about 2 reps left. Rest 60–90 sec."}
+    <div class="hint">${isCardioOnly(a.split)?"Log it under Lifts → Cardio (or tap the row above); it counts as this day. Want some lifting too? Use ＋ Add an exercise.":isLightDay(a.split)&&!isCardioDay(a.split)?"Controlled reps, stop with 1–2 left. Rest 45–60 sec. Abs recover fast, so these can go on any day too.":isCardioDay(a.split)?"Abs: controlled reps, stop with 1–2 left. Rest 45–60 sec. Log cardio under Lifts → Cardio; it counts as this day.":call==="comp"?"Stop each set with 1–2 reps left. Rest 2–3 min on the top set.":plan.mine?"Beat last time with clean form. If a set drops under 10 reps, take about 10% off the next one. If it turns into a grind, matching last time is a win. Rest 60–90 sec.":"Stop each set with about 2 reps left. Rest 60–90 sec."}
       ${anyMissing?" Lifts without a weight get one once you've logged them.":""} Tap an exercise to log it.</div>
   </div>`;
   currentPlan=plan;

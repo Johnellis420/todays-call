@@ -64,3 +64,20 @@ def test_one_heavy_single_doesnt_hide_the_volume_sets(page):
     it = item(page, "Close Grip Bench")
     assert it["w"] == 155 and it["reps"] == 13, it
     assert "from your last volume day" not in it["txt"]
+
+
+def test_volume_days_never_aim_under_ten_reps(page):
+    """John, Dec 31: 'Why is it that some of the volume days have 6-8, shouldn't it be more reps and less weight?'
+    A heavy day's 170×8 was setting the next volume day at 170×9, which faded to 6-7."""
+    finish_setup(page)
+    page.evaluate("""(()=>{ const t=localDate(new Date()); let n=0; const e=(name,w,r)=>({id:'q'+n++,name,w,r,s:3});
+      profile.split=[{name:'Upper',type:'Upper'}]; profile.bw=235; store(KEYS.profile,profile);
+      lifts[shift(t,-9)]={split:'Upper',entries:[e('Close-Grip Bench Press',155,13),e('Barbell Row',135,15),e('Assisted Pull-up Machine',90,12)]};
+      lifts[shift(t,-3)]={split:'Upper',entries:[e('Close-Grip Bench Press',170,8),e('Barbell Row',135,15),e('Hack Squat',140,8),{id:'warm',name:'Hack Squat',w:90,r:12,s:1},e('Assisted Pull-up Machine',80,8)]};
+      store(KEYS.lifts,lifts); })()""")
+    got = page.evaluate("Object.fromEntries(buildPlan(localDate(new Date()),'Upper','hyper').items.map(i=>[i.name,[i.w,i.rx.reps,i.txt]]))")
+    assert got["Close-Grip Bench Press"][1] == 14 and got["Close-Grip Bench Press"][0] <= 160   # from 155×13, not 170×8
+    assert 110 <= got["Hack Squat"][0] < 130 and got["Hack Squat"][1] >= 10                              # only ever done for 8: lighter
+    assert got["Barbell Row"][1] == 11                                                            # 15 reps → up in weight, back to 11
+    assert all(v[1] >= 10 for v in got.values() if v[0]), {k: v[:2] for k, v in got.items()}
+    assert page.evaluate("[0,1,2,3,4].every(i=>rxFor('hyper',i,3,'x').reps>=10)")

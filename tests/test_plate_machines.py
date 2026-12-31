@@ -2,7 +2,7 @@
 from conftest import finish_setup
 
 SEED = """(()=>{ const t=localDate(new Date()); profile.split=[{name:'Upper',type:'Upper'},{name:'Lower',type:'Lower'}]; store(KEYS.profile,profile);
-  lifts[shift(t,-4)]={split:'Lower', entries:[{id:'a',name:'Leg Press',w:385,r:9,s:3},{id:'b',name:'Barbell Back Squat',w:225,r:9,s:3}]}; store(KEYS.lifts,lifts); })()"""
+  lifts[shift(t,-4)]={split:'Lower', entries:[{id:'a',name:'Leg Press',w:385,r:12,s:3},{id:'b',name:'Barbell Back Squat',w:225,r:12,s:3}]}; store(KEYS.lifts,lifts); })()"""
 
 
 def txt(page, name):
