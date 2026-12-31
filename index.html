@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.5";
+const APP_VERSION = "1.57.0";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -1013,7 +1013,7 @@ const DAYTYPES = {
   "Legs":           {comp:["Barbell Back Squat","Barbell Romanian Deadlift","Leg Press","Calf Raise"], hyper:["Hack Squat","Barbell Romanian Deadlift","Leg Press","Seated Leg Curl","Leg Extension"]},
   "Full Body":      {comp:["Barbell Back Squat","Barbell Bench Press","Barbell Row","Barbell Romanian Deadlift"], hyper:["Leg Press","Incline DB Press","Lat Pulldown","Barbell Romanian Deadlift","DB Lateral Raise"]},
   "Chest":          {comp:["Barbell Bench Press","Incline Barbell Bench Press","Dips","Cable Fly"], hyper:["Incline DB Press","Machine Chest Press","Cable Fly","Pec Deck","Dips"]},
-  "Back":           {comp:["Barbell Deadlift","Barbell Row","Weighted Pull-up","Seated Cable Row"], hyper:["Lat Pulldown","Seated Cable Row","DB Row","Straight-Arm Pulldown","Face Pull"]},
+  "Back":           {comp:["Barbell Row","Weighted Pull-up","Seated Cable Row","Face Pull"], hyper:["Lat Pulldown","Seated Cable Row","DB Row","Straight-Arm Pulldown","Face Pull"]},
   "Shoulders":      {comp:["Barbell Overhead Press","Seated DB Press","DB Lateral Raise","DB Rear Delt Fly"], hyper:["Seated DB Press","DB Lateral Raise","Cable Lateral Raise","DB Rear Delt Fly","Face Pull"]},
   "Arms":           {comp:["Close-Grip Bench Press","Barbell Curl","EZ-Bar Skull Crusher","DB Hammer Curl"], hyper:["Barbell Curl","Tricep Pushdown","Incline DB Curl","Overhead Tricep Extension","DB Hammer Curl"]},
   "Glutes":         {comp:["Barbell Hip Thrust","DB Bulgarian Split Squat","Barbell Romanian Deadlift","Glute Bridge"], hyper:["Barbell Hip Thrust","DB Bulgarian Split Squat","Cable Pull-Through","DB Reverse Lunge","Glute Bridge"]},
@@ -2058,7 +2058,21 @@ const equip = () => withKbDefault(profile && profile.equip);
 function hasEq(name){ const k=exKey(name); if(!k) return true; const E=equip(); return EX[k].eq.every(e=>E[e]!==false); }
 function altsFor(name){ const k=exKey(name); return k ? EX[k].alts : []; }
 function eqText(name){ const k=exKey(name); if(!k) return ""; const e=EX[k].eq; return e.length ? e.map(x=>EQ_LABEL[x]).join(" + ") : "bodyweight"; }
-function autoAlt(name){ const ok=altsFor(name).filter(a=>hasEq(a)); return ok.find(a=>EX[exKey(a)].eq.length) || ok[0] || name; }
+// The closest move you have the gear for: a direct substitute, then a substitute's substitute, then anything for the
+// same muscle. Not one that's already in the plan (have). null = nothing fits.
+function autoAltOrNull(name, have=[]){
+  const low=new Set([name,...have].map(normEx)), k=exKey(name), m=isHinge(name) ? "glutes" : primaryMus(name)[0], comp=isCompound(name);
+  const ok=list=>{ const l=list.filter(a=>EX[exKey(a)] && hasEq(a) && !low.has(normEx(a))); return l.find(a=>EX[exKey(a)].eq.length && isCompound(a)===comp) || l.find(a=>EX[exKey(a)].eq.length) || l[0]; };
+  const same=l=>l.filter(a=>primaryMus(a)[0]===m), a1=altsFor(name);
+  return ok(a1) || (k && ok(same(a1.flatMap(altsFor)))) || (m && ok(same(Object.keys(EX)).filter(a=>!isAssisted(a)))) || null;
+}
+function autoAlt(name, have){ return autoAltOrNull(name, have) || name; }
+// A starter list with every move swapped for one you have the gear for. No repeats; a slot nothing fits is dropped.
+function fitGear(names){
+  const own=n=>hasEq(n) || resolveName(n,"",true)!==n, out=[];
+  names.forEach((n,i)=>{ const r=own(n) ? n : autoAltOrNull(n, [...out, ...names.slice(i+1).filter(own)]); if(r && !out.some(x=>normEx(x)===normEx(r))) out.push(r); });
+  return out;
+}
 let daySwaps = load("tc.swaps", {});   // date -> {original: replacement}
 function resolveName(orig, date, mine){
   const same=(o,key)=>o[key] || o[Object.keys(o).find(k=>normEx(k)===normEx(key))];
@@ -2144,7 +2158,8 @@ function splitOfDate(d){ const did=logs[d]?.did; if(liftDid(did)) return did; co
 // (+14% vs +9%, Maeo et al. 2021), and overhead triceps extensions grew the triceps more than pushdowns (Maeo et al. 2023).
 // Newer reviews are more mixed, so the app makes sure each muscle gets at least one, not that every exercise is one.
 function isStretch(name){
-  const n=String(name||"").toLowerCase();
+  const n=plainName(name);
+  if(/\bstretch(ed)?\b/.test(n)) return true;
   if(/\b(rear|reverse)\b.*\b(fly|flye|flyes|flys|pec)|\bshoulder fly/.test(n)) return false;
   return /\b(fly|flye|flyes|flys|crossovers?|dips?)\b/.test(n)                        // chest at the bottom of a fly or dip
     || /\boverhead\b.*\bextensions?\b|\bfrench press\b|\boverhead (tricep|triceps)\b/.test(n)          // triceps long head overhead
@@ -2155,10 +2170,13 @@ function isStretch(name){
     || /\bcable lateral\b/.test(n);                                                        // side delts low in the range
 }
 // Multi-joint lifts vs isolation moves, by name (works for custom names too).
+// "Pull Ups", "Band Pull Apart" and "Straight Arm Pulldown" read the same as the hyphenated names.
+function plainName(name){ return String(name||"").toLowerCase().replace(/\biso[- ]?lateral\b/g,"iso")
+  .replace(/\b(pull|push|chin|step|sit|press|get|muscle) (ups?)\b/g,"$1-$2").replace(/\b(pull|push|kick) (aparts?|throughs?|downs?|overs?|backs?)\b/g,(m,a,b)=>/^(down|over|back)/.test(b)?a+b:a+"-"+b).replace(/\bstraight arms?\b/g,"straight-arm"); }
 function isCompound(name){
-  const n0=String(name).toLowerCase(), n=n0+" | "+deplural(n0);   // "T Bar Rows" and "Pulldowns" are compounds too
-  if(/\b(fly|flye|flyes|flys|curl|raise|extension|pushdown|push-down|kickback|crunch|calf|shrug|pec deck|pullover|pull-apart|face pull|halo|crossover)\b/.test(n)) return false;
-  if(/\b(press|bench|squat|deadlift|rdl|row|pull-?up|chin-?up|pulldown|dip|dips|lunge|step-up|thrust|clean|snatch|get-up|good morning|push-up)\b/.test(n)) return true;
+  const n0=plainName(name), n=n0+" | "+deplural(n0);   // "T Bar Rows" and "Pulldowns" are compounds too
+  if(/\b(fly|flye|flyes|flys|curl|raise|extension|pushdown|push-down|kickback|crunch|calf|shrug|pec deck|pullover|pull-apart|face pull|halo|crossover|straight-arm|biceps?)\b/.test(n)) return false;
+  if(/\b(press|bench|squat|deadlift|rdl|row|pull-?up|chin-?up|pulldown|dip|dips|lunge|step-up|thrust|clean|snatch|get-up|good morning|push-?up|ohp|rack pull)\b/.test(n)) return true;
   const u=userMus(n0); return !!(u && u.p && (u.h||[]).length);
 }
 // Your plan for a split day = what you actually did the last time you trained it, in that order.
@@ -2179,39 +2197,76 @@ function userList(split, before){
    The day's main big muscle leads: a row or pulldown on Back / Triceps, a chest press on Chest / Biceps. Arm lifts
    (close grip, dips) and assisted machines only lead when there's nothing else. Then the strongest. */
 const ARMS=["biceps","triceps"];
+/* How heavy should this lift ever go? (John, Dec 31: "Why would a stretch move have heavy sets like this?")
+   3 = fine for a top set of 5: stable, both sides at once, loaded in small steps (barbell, machine and cable big lifts)
+   2 = heavy 6–8, never a top set (dumbbell presses and rows, Romanian deadlifts, close grip, assisted machines)
+   0 = higher reps only (stretch moves, bands, one leg at a time, bodyweight, anything single-joint)
+   Top sets need a name on the "yes" list; a name the app doesn't know never gets one. */
+function heavyFit(name){
+  const n=deplural(plainName(name));
+  if(!isCompound(name)) return 0;
+  if(/\b(stretch|bands?|banded|body ?weight|air|trx|rings?|suspension|b[- ]stance|split squat|lunge|step-up|pistol|cossack|curtsy|sissy|goblet|jump|good morning|get-up|clean|snatch|renegade|upright|inverted|landmine|push-?up|bench dip|pike|wall sit|tate|swing|overhead squat)\b/.test(n)) return 0;
+  if(/\b(single|one)[- ](leg|arm)\b/.test(n)) return /\b(row|press)\b/.test(n) && !/\bleg\b|\bcable\b/.test(n) ? 2 : 0;
+  if(/\b(kb|kettlebell)\b/.test(n)) return /\b(press|row|front squat)\b/.test(n) ? 2 : 0;
+  if(isAssisted(name) || /\b(db|dumbbell|romanian|rdl|stiff[- ]leg(ged)?|close[- ]grip (bench|press)|jm press|push press|behind[- ]the[- ]neck|dip)\b/.test(n)) return 2;
+  if(/\b(pull-?up|chin-?up)\b/.test(n)) return /\bweighted\b/.test(n) ? 3 : 2;
+  if(/\b(squat|leg press|hack|deadlift|rack pull|hip thrust|bench|chest press|incline|decline|shoulder press|overhead press|military|ohp|floor press|(barbell|machine|smith|seated|standing) press|pull-?down|rows?)\b/.test(n)) return 3;
+  return 2;
+}
+// Close grip can only be the main lift on a day that's all arms.
+const armDay = split => { const m=[...dayMus(split)]; return m.length>0 && !m.some(k=>GAP_RANK[k]===1); };
+const topOk = (name, split) => heavyFit(name)>=3 || (/close[- ]grip (bench|press)/i.test(name) && heavyFit(name)===2 && !/\b(db|dumbbells?)\b/i.test(name) && armDay(split));
+const isHinge = n => /\b(deadlifts?|rack pulls?)\b/i.test(n) && !/\b(romanian|stiff|single)/i.test(n);
 function leadRank(name, split){
-  const m=primaryMus(name)[0], big=coreMus(split).list.filter(k=>!ARMS.includes(k) && (GAP_RANK[k]||3)===1), i=big.indexOf(m);
-  return (!m || ARMS.includes(m) || (GAP_RANK[m]||3)>1 ? 100 : 0) + (isAssisted(name) ? 40 : 0) + (big.length ? (i<0 ? 20 : i) : 0);
+  const m=primaryMus(name)[0], big=coreMus(split).list.filter(k=>!ARMS.includes(k) && (GAP_RANK[k]||3)===1), i=isHinge(name) && big.some(k=>k==="hams"||k==="glutes") ? 0 : big.indexOf(m), f=heavyFit(name);
+  return (f>=3 ? 0 : f===2 ? 50 : 160) + (isHinge(name) && i===0 ? 0 : !m || ARMS.includes(m) || (GAP_RANK[m]||3)>1 ? 100 : 0) + (isAssisted(name) ? 40 : 0) + (big.length ? (i<0 ? 20 : i) : 0);
 }
 function leadLift(comps, split, before){
   const strength=n=>{ const st=before && recentStats(n, before); return st ? st.e1 : 0; };
   return [...comps].sort((a,b)=>leadRank(a,split)-leadRank(b,split) || strength(b)-strength(a))[0];
 }
 // Back days get two heavy lifts, one for the lats (a pulldown or pull-up) and one for the upper back (a row), stronger one first (John, Dec 31).
-const backPart = n => { const b=subFrac(n).back||{}; return primaryMus(n)[0]!=="back" ? null : (b.lats||0)>=0.5 ? "lats" : (b.upper||0)>=0.5 ? "upper" : null; };
+const backPart = n => { const b=subFrac(n).back||{}; return primaryMus(n)[0]!=="back" || isHinge(n) ? null : (b.lats||0)>=0.5 ? "lats" : (b.upper||0)>=0.5 ? "upper" : null; };
 function isBackDay(split, comps){
   const big=coreMus(split).list.filter(k=>!ARMS.includes(k) && GAP_RANK[k]===1); if(big.length) return big[0]==="back";
   const m=comps.map(n=>primaryMus(n)[0]).filter(k=>k && !ARMS.includes(k) && GAP_RANK[k]===1); return m.length>0 && m.every(k=>k==="back");
 }
 // {names: the lifts with the heavy ones first, leads: which get a top set}. pool: other lifts you've done on this day, used if last time had no loaded lift for that half of the back.
-function heavyLeads(names, split, before, pool=[]){
-  const comps=names.filter(isCompound), l=leadLift(comps, split, before); if(!l) return {names, leads:[]};
-  if(!isBackDay(split, comps) || !backPart(l)) return {names:[l, ...names.filter(n=>n!==l)], leads:[l]};
-  const pick = part => leadLift(comps.filter(n=>backPart(n)===part && !isAssisted(n)), split, before)
-    || leadLift(pool.filter(n=>isCompound(n) && backPart(n)===part && !isAssisted(n) && hasEq(n)), split, before)
-    || leadLift(comps.filter(n=>backPart(n)===part), split, before);
+// Only lifts that suit heavy sets can lead. A back day with nothing suitable for one half (just a stretch pulldown, say) gets a real one added.
+function heavyLeads(names, split, before, pool=[], add=true){
+  const fit=(l,f)=>l.filter(n=>isCompound(n) && heavyFit(n)>=f), comps=fit(names,2), front=ls=>({names:[...ls, ...names.filter(n=>!ls.includes(n))], leads:ls});
+  const l=leadLift(comps, split, before), all=names.filter(isCompound), back=isBackDay(split, all) && all.some(backPart);
+  if(!back) return l ? front([l]) : {names, leads:[]};
+  const half=(list,part)=>list.filter(n=>backPart(n)===part);
+  const pick = part => leadLift(half(fit(names,3),part), split, before)
+    || leadLift(half(fit(pool,3),part).filter(hasEq), split, before)
+    || leadLift(half(comps,part), split, before)
+    || leadLift(half(fit(pool,2),part).filter(hasEq), split, before)
+    || (add && (part==="lats" ? ["Lat Pulldown","Assisted Pull-up Machine"] : ["Seated Cable Row","Machine Row","Barbell Row","DB Row"]).find(hasEq)) || null;
   const st=n=>{ const x=before && recentStats(n, before); return x ? x.e1 : 0; };
-  const leads=[pick("lats"), pick("upper")].filter(Boolean).sort((a,b)=>st(b)-st(a));
-  return leads.length ? {names:[...leads, ...names.filter(n=>!leads.includes(n))], leads} : {names:[l, ...names.filter(n=>n!==l)], leads:[l]};
+  const leads=[pick("lats"), pick("upper")].filter(Boolean).sort((a,b)=>(heavyFit(b)>=3)-(heavyFit(a)>=3) || st(b)-st(a));
+  return leads.length ? front(leads) : l ? front([l]) : {names, leads:[]};
+}
+// Which big lifts a heavy day keeps: a different muscle before a second lift for the same one, so an Upper day with
+// three presses logged first still gets its row and its pulldown. 3 big lifts, or 4 when the day covers 3+ big muscles.
+function heavyComps(leads, comps, split){
+  const day=dayMus(split), bigs=[...day].filter(k=>GAP_RANK[k]===1).length, max=bigs>=3 ? 4 : 3, out=[...leads], left=comps.filter(n=>!leads.includes(n));
+  const part=n=>primaryMus(n)[0]+"/"+(backPart(n)||"");
+  while(out.length<max && left.length){
+    const mus=new Set(out.map(n=>primaryMus(n)[0])), parts=new Set(out.map(part));
+    const score=n=>{ const m=primaryMus(n)[0]; return ARMS.includes(m) && bigs>=3 ? 4 : mus.has(m) ? (parts.has(part(n)) ? 3 : 1) : day.has(m) ? 0 : 3; };
+    out.push(left.splice(left.indexOf([...left].sort((a,b)=>score(a)-score(b))[0]),1)[0]);
+  }
+  return out;
 }
 function planList(split, call, before){
-  const t=tmplFor(split, call);
+  const t=fitGear(tmplFor(split, call)), big=n=>isCompound(n) && heavyFit(n)>=2;
   const u=userList(split, before);
   if(!u.list){
     const r=routineOf(split);
     if(r && call==="comp"){
-      const H=heavyLeads(r.filter(isCompound), split, before), comps=H.names, isos=r.filter(n=>!isCompound(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
-      const picked=[...comps.slice(0,3), ...isos.slice(0,4)];
+      const H=heavyLeads(r.filter(big), split, before, [], false), comps=heavyComps(H.leads, r.filter(big), split), isos=r.filter(n=>!big(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
+      const picked=[...comps, ...isos.slice(0,4)];
       if(picked.length<3) r.forEach(n=>{ if(picked.length<4 && !picked.includes(n)) picked.push(n); });
       const dropped=r.filter(n=>!picked.includes(n));
       return {names:picked, leads:H.leads, mine:false, routine:true, n:0, pool:dropped, trimmed:dropped.length};
@@ -2223,9 +2278,9 @@ function planList(split, call, before){
   if(call==="comp"){
     // Heavy day: your strongest compound leads, then up to 2 more compounds and 4 accessories
     // (was 2: heavy days cut too much weekly volume, and they're the days you're most recovered).
-    const comps=u.list.filter(isCompound), isos=u.list.filter(n=>!isCompound(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
+    const comps=u.list.filter(big), isos=u.list.filter(n=>!big(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
     const {leads}=heavyLeads(u.list, split, before, u.pool);
-    const picked=[...leads, ...comps.filter(n=>!leads.includes(n)).slice(0, 3-Math.max(1,leads.length)), ...isos.slice(0,4)];
+    const picked=[...heavyComps(leads, comps, split), ...isos.slice(0,4)];
     if(picked.length<3) u.list.forEach(n=>{ if(picked.length<4 && !picked.includes(n)) picked.push(n); });
     const fb=fbFor(u.last, split);
     let added=null;
@@ -2247,7 +2302,7 @@ function extraFor(split, call, have){
   const low=new Set(have.map(normEx));
   const t=DAYTYPES[typeOf(split)]; if(!t) return null;
   const cands=[...t.hyper, ...t.comp].map(n=>hasEq(n)?n:autoAlt(n));
-  return cands.find(n=>!low.has(normEx(n))) || null;
+  return cands.find(n=>hasEq(n) && !low.has(normEx(n))) || null;
 }
 function recentStats(name, before){
   let ss=sessions(name).filter(s=>s.date<before); if(ss.some(s=>!deloadOn(s.date))) ss=ss.filter(s=>!deloadOn(s.date)); ss=ss.slice(-3);
@@ -2303,15 +2358,30 @@ function warmRamp(name, top){
   return out.map(([w,r])=>`${fmtW(w)}×${r}`).join(", ")+` ${U()}`;
 }
 const VOL_MIN=10;   // volume days: loaded lifts never aim below 10 reps
-function rxFor(call, idx, sets, name){
+function rxFor(call, idx, sets, name, top){   // top: this lift is today's main lift and suits a heavy 5
   const n = sets || 3;
   if(call==="comp"){
-    if(idx===0) return {kind:"top", label:`Top set 1×5, then ${Math.max(2,n-1)}×6–8`, reps:5, rir:1, sets:1, back:Math.max(2,n-1)};
-    if(name ? isCompound(name) : idx===1) return {label:`${n} × 6–8`, reps:7, rir:2, sets:n};
+    if(top) return {kind:"top", label:`Top set 1×5, then ${Math.max(2,n-1)}×6–8`, reps:5, rir:1, sets:1, back:Math.max(2,n-1)};
+    if(name && isCompound(name)) return heavyFit(name)>=2 ? {label:`${n} × 6–8`, reps:7, rir:2, sets:n} : {label:`${n} × 10–15`, reps:12, rir:2, sets:n};
     return {label:`${n} × 10–12`, reps:11, rir:2, sets:n};
   }
   if(idx<=2)  return {label:`${n} × 10–12`, reps:11, rir:2, sets:n};
   return {label:`${n} × 12–15`, reps:13, rir:2, sets:n};
+}
+// Moves that don't fit "sets × reps @ weight": holds go by the clock, and a few lifts have their own rep range.
+const isHold = n => /\b(planks?|hollow|wall sits?|l-?sits?|dead hangs?)\b/i.test(n) && !/plank (row|jack|up|tap)/i.test(n);
+function ownRx(name, st){
+  const n=plainName(name);
+  if(isHold(n)){ const last=st && st.last ? Math.max(...st.last.sets.map(e=>e.r)) : 0, side=/side|copenhagen/.test(n), lo=/copenhagen/.test(n)?15:30, hi=lo*2;
+    return {reps: last>=10 ? Math.min(90,last+5) : lo, txt:`<b>${lo}–${hi} sec</b> holds${side?" per side":""}. Stop a few seconds before your form breaks.${last>=10?`<div class="ls">Last time: ${last} sec. Aim for a few seconds more.</div>`:""}`}; }
+  if(/\bget-ups?\b/.test(n)) return {reps:3, w:1, txt:"<b>2–3</b> per side, slow and controlled"};
+  if(/\b(kb|kettlebell)\b.*\b(cleans?|snatch(es)?)\b/.test(n)) return {reps:5, w:1, txt:"<b>5</b> per side, crisp and fast. Stop well before you're tired"};
+  if(st && (st.e1>0 || st.maxReps>0)) return null;   // you've done it: your own numbers win
+  if(/\bnordic/.test(n)) return {reps:5, txt:"<b>4–8</b> slow lowers. Push off the floor to come back up if you need to"};
+  if(/\bsupermans?\b/.test(n)) return {reps:12, txt:"<b>10–15</b>, hold the top for 2 seconds"};
+  if(/^(single[- ]leg )?(glute bridge|calf raise)$/.test(n) && EX[exKey(name)] && !EX[exKey(name)].eq.length) return {reps:15, txt:`<b>12–20</b>${/single/.test(n)?" per side":""} @ bodyweight (slow it down or add weight if that's easy)`};
+  if(/^(bench )?dips?$|^sissy squat$|^inverted row$|^slider leg curl$|^donkey kick$|^side-lying hip abduction$/.test(n)) return {reps:10, txt:`<b>as many clean reps as you can</b> (stop 1–2 short) @ bodyweight${/donkey|side-lying/.test(n)?", each side":""}`};
+  return null;
 }
 function typicalSets(name, before, split){   // working sets you did last time on this split day (else last time at all)
   let ss=sessions(name).filter(s=>s.date<before); if(ss.some(s=>!deloadOn(s.date))) ss=ss.filter(s=>!deloadOn(s.date));
@@ -2386,6 +2456,7 @@ function orderAdjust(items, date){
         it.txt+=`<div class="ls">${diff>0
           ? `Later in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so ${fmtW(it.w-nw)} ${U()} lighter than usual.`
           : `Earlier in the workout than last time (${fs(now)} ${m} sets before it, vs ${fs(ref)}), so you're fresher: ${fmtW(nw-it.w)} ${U()} heavier.`}</div>`;
+        if(diff>0) it.txt=it.txt.replace(/Beat last time: ([^<→]*?) → aim for \d+\./, "Last time: $1.");
         it.orderAdj={from:it.w, to:nw, now, ref}; it.w=nw; fixLoad(it);
       }
     }
@@ -2441,7 +2512,8 @@ function sharedPlan(sh, date){
   names.forEach(n=>{ const st=recentStats(n,date); if(st && st.e1>0 && his[n] && !isAssisted(n)) r.push(st.e1/his[n]); });
   r.sort((a,b)=>a-b);
   const ratio = r.length ? Math.max(0.2, Math.min(1.6, r[Math.floor((r.length-1)/2)])) : null;
-  return {names, mine:true, n:0, pool:[], shared:sh, shareSets:sets, hisE1:his, ratio, ratioN:r.length, last:null, fb:null};
+  const leads=sh.c==="comp" ? heavyLeads(names, sh.as, date, [], false).leads : [];
+  return {names, leads, mine:true, n:0, pool:[], shared:sh, shareSets:sets, hisE1:his, ratio, ratioN:r.length, last:null, fb:null};
 }
 function buildPlan(date, split, call){
   const sh=sharedOn(date), useSh=!!(sh && sh.as===split); if(useSh) call=sh.c;
@@ -2461,13 +2533,13 @@ function buildPlan(date, split, call){
     if(hs && fb && call==="comp" && p.mine){ if(fb.vol==="more" && (picked===null ? idx<2 : picked)) hs=hs+1; if(fb.vol==="less" && (picked===null ? !isCompound(name) : picked)) hs=Math.max(2,hs-1); }
     if(dl) hs=Math.max(1, Math.round((hs||3)*0.6));
     if(cap && cap[orig]!=null){ hs=Math.min(hs||3, cap[orig]); if(ts) ts=Math.min(ts, cap[orig]); }
-    const isLead=call==="comp" && (p.leads||[]).includes(orig), rx=rxFor(call, isLead ? 0 : idx, hs, (p.mine||p.routine) ? name : null), st=recentStats(name, date);
+    const isLead=call==="comp" && (p.leads||[]).includes(orig), st=recentStats(name, date), top=isLead && topOk(name, split), rx=rxFor(call, idx, isLead && !top && !dl ? Math.max(3,hs||3) : hs, name, top), own=ownRx(name, st);
     let w=null, w2=null, txt, bw=false, rel=null;
     // Volume days progress from your last VOLUME session of this lift, not a heavy one. If the last time was heavy
     // (or you've only done it heavy), go by your estimated max at volume reps instead of adding a rep to a heavy set,
     // so a 410×6 leg press becomes ~345×11, not 410×7. Heavy and volume work progress separately (like DUP plans).
     let prog=null, heavyRef=null;
-    if(p.mine && call!=="comp" && st && name===orig){
+    if(p.mine && call!=="comp" && st && name===orig && !own){
       const ss=sessions(name).filter(s=>s.date<date && !deloadOn(s.date)), lastS=ss[ss.length-1]||st.last;
       // A session's volume work = its heaviest set with 10+ reps, so one heavy single (205×1) next to 155×12 sets
       // still counts as a volume session and progresses from the 155×12. It was 8+, which let a heavy day's 170×8
@@ -2480,7 +2552,15 @@ function buildPlan(date, split, call){
       else heavyRef={top:lastS.top, e1:lastS.best};
     }
     if(prog && dl){ const t=st.last.top; prog={w:t.w, reps:t.r, note: t.w>0 ? `Deload: same ${wDisp(name,t.w)}, fewer sets. Leave 3+ reps in the tank.` : "Deload: fewer sets, leave 3+ reps in the tank."}; }
-    if(prog){
+    // One way to write a target, so a main lift always shows its lighter back-off sets and a warm-up.
+    const target=()=>{ if(rx.kind!=="top") return `${rx.label} @ <b>${wDisp(name,w)}</b>`;
+      if(w2==null) w2=roundW(w*0.88);
+      return `Top set 1×5 @ <b>${wDisp(name,w)}</b>, then ${rx.back}×6–8 @ <b>${wDisp(name,w2)}</b>`; };
+    const warm=()=>rx.kind!=="top" ? "" : `<div class="ls">Warm up first: ${/weighted (pull|chin)/i.test(name)?"a light set of pulldowns, then 3–5 bodyweight reps":warmRamp(name,w)}</div>`;
+    if(own){
+      rx.reps=own.reps; if(rx.kind==="top"){ rx.sets=rx.back+1; rx.back=0; rx.kind=undefined; }
+      if(own.w && st && st.last && st.last.top.w>0){ w=st.last.top.w; txt=`${rx.sets} × ${own.txt} @ <b>${wDisp(name,w)}</b>`; } else { bw=!own.w; txt=`${rx.sets} × ${own.txt}`; }
+    } else if(prog){
       w=prog.w; rx.reps=prog.reps;
       txt = prog.w>0 ? `${rx.sets} × <b>${prog.reps}</b> @ <b>${wDisp(name,prog.w)}</b>` : `${rx.sets} × <b>${prog.reps}</b> @ bodyweight`;
       txt += `<div class="ls" style="color:var(--hyper-ink)">${prog.note}</div>`;
@@ -2492,26 +2572,27 @@ function buildPlan(date, split, call){
       if(heavyRef){ w=Math.min(wFor(heavyRef.e1, rx.reps, rx.rir), roundW(heavyRef.top.w*0.9)); }
       if(fb && call==="comp" && p.mine){ if(fb.feel==="easy") w=roundW(w*1.025); if(fb.feel==="much") w=roundW(w*0.95); }
       if(isFixedBar(name)){ const st2=U()==="kg"?5:10; w=Math.max(st2, Math.round(w/st2)*st2); }
-      if(rx.kind==="top"){ w2=roundW(w*0.88); txt=`Top set 1×5 @ <b>${wDisp(name,w)}</b>, then ${rx.back}×6–8 @ <b>${wDisp(name,w2)}</b>`;
-        if((p.leads||[]).length>1 && backPart(name)) txt+=`<div class="ls" style="color:var(--ok-ink)">Your heavy lift for ${backPart(name)==="lats"?"lats":"upper back"}.</div>`;
-        txt+=`<div class="ls">Warm up first: ${warmRamp(name,w)}</div>`; }
-      else txt=`${rx.label} @ <b>${wDisp(name,w)}</b>`;
-      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">${heavyRef.top.r<=7?"Last time was heavy":"Last time"} (${isAssisted(name)?wDisp(name,heavyRef.top.w)+" ":fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
+      // A weighted pull-up lifts you too: work it out on body weight plus the belt, then take body weight back off.
+      if(call==="comp" && /weighted (pull|chin)/i.test(name) && profile && profile.bw>0){ const B0=bwLoad(), t=st.last.top, tot=(t.w+B0)*(1+t.r/30)/(1+(rx.reps+rx.rir)/30);
+        w=Math.max(0,roundW(tot-B0)); if(rx.kind==="top") w2=Math.max(0,roundW(tot*0.92-B0)); }
+      txt=target();
+      if(isLead && (p.leads||[]).length>1 && backPart(name)) txt+=`<div class="ls" style="color:var(--ok-ink)">Your heavy lift for ${backPart(name)==="lats"?"lats":"upper back"}.</div>`;
+      txt+=warm();
+      if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">${heavyRef.top.r<=7?"Last time was heavy":"Last time was lower reps"} (${isAssisted(name)?wDisp(name,heavyRef.top.w)+" ":fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
     } else if(st && st.e1===0){
       bw=true; const r=Math.max(3, st.maxReps-rx.rir);
-      txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight (add weight if that's easy)`;
+      txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${r}</b> @ bodyweight${/dead bug|copenhagen/i.test(name)?"":" (add weight if that's easy)"}`;
     } else if(!isAssisted(name) && (rel=relatedStats(name, date))){
       w=wFor(rel.e1, rx.reps, rx.rir);
-      txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from your ${rel.from}${rel.why?`. ${rel.why}`:""}${rel.why?" Treat":", so treat"} set 1 as a feeler and adjust.</div>`;
+      txt=`${target()}${warm()}<div class="ls">First time logging this. Estimated from your ${rel.from}${rel.why?`. ${rel.why}`:""}${rel.why?" Treat":", so treat"} set 1 as a feeler and adjust.</div>`;
     } else if(p.ratio && p.hisE1 && p.hisE1[orig] && name===orig && !isAssisted(name)){
       w=wFor(p.hisE1[orig]*p.ratio, rx.reps, rx.rir);
-      txt=`${rx.label} @ <b>${wDisp(name,w)}</b><div class="ls">First time logging this. Estimated from how your ${p.ratioN} shared lift${p.ratioN>1?"s":""} compare, so treat set 1 as a feeler and adjust.</div>`;
-    } else if(/plank|hollow|wall sit/i.test(name)){
-      bw=true; txt=`${rx.sets} × <b>30–60 sec</b> holds. Stop a few seconds before your form breaks.`;
+      txt=`${target()}${warm()}<div class="ls">First time logging this. Estimated from how your ${p.ratioN} shared lift${p.ratioN>1?"s":""} compare, so treat set 1 as a feeler and adjust.</div>`;
     } else if(/dead bug|hanging (knee|leg) raise|leg raise|ab wheel|rollout|decline crunch|^crunch|sit-?up|mountain climber|push-?up|pull-?up|chin-?up|bodyweight/i.test(name) && !/weighted|cable|machine/i.test(name)){
-      bw=true; txt=`${rx.sets} × <b>${/pull-?up|chin-?up/i.test(name)?"as many as you can (leave 1–2)":/dead bug/i.test(name)?"10 each side":"10–15"}</b> @ bodyweight${/ab wheel|rollout/i.test(name)?" (start from your knees if needed)":""}`;
+      bw=true; txt=`${rx.kind==="top"?rx.back+1:rx.sets} × <b>${/pull-?up|chin-?up/i.test(name)?"as many as you can (leave 1–2)":/dead bug/i.test(name)?"10 each side":"10–15"}</b> @ bodyweight${/ab wheel|rollout/i.test(name)?" (start from your knees if needed)":""}`;
     } else {
-      txt=`${rx.label}, pick a weight you could do ~${rx.reps+rx.rir} times`;
+      txt = rx.kind==="top" ? `Top set 1×5 with a weight you could do ~6 times, then take off 10–15% for ${rx.back}×6–8<div class="ls">Warm up first: 3–4 lighter sets, adding weight each time.</div>`
+        : `${rx.label}, pick a weight you could do ~${rx.reps+rx.rir} times`;
     }
     txt+=loadDiv(name, w, w2);
     if(exNote(name)) txt+=`<div class="ls">📝 ${esc(exNote(name))}</div>`;
@@ -2753,6 +2834,14 @@ const MUSCLES=[["chest","Chest"],["back","Back"],["shoulders","Shoulders"],["bic
 const MUS_LABEL=Object.fromEntries(MUSCLES);
 // First match wins. 1 = the muscle the exercise is for; 0.5 = a helper muscle (counts as half a set).
 const MUS_RULES=[
+  [/\b(forearms?|wrists?|neck (curl|extension|flexion)s?)\b/, {}],
+  [/\bstraight-arm\b|\bpull-?overs?\b/, {back:1}],
+  [/\bbiceps? (pull-?downs?|rows?)\b/, {biceps:1, back:0.5}],
+  [/\btate press\b/, {triceps:1}],
+  [/\bhalos?\b/, {shoulders:1}],
+  [/\bbehind[- ]the[- ]neck press\b/, {shoulders:1, triceps:0.5}],
+  [/\b(lateral|side|cossack) (lunges?|squats?)\b/, {quads:1, glutes:0.5, adductors:0.5}],
+  [/\b(trap|hex)[- ]bar deadlifts?\b/, {glutes:1, quads:0.5, hams:0.5, back:0.5}],
   [/\bcalf|\bcalves\b/, {calves:1}],
   [/\b(adduct(ion|or|ors)?|copenhagen)\b/, {adductors:1}],
   [/\b(crunch(es)?|planks?|sit-?ups?|leg raises?|knee raises?|toes to bar|russian twists?|wood ?chops?|pallof|ab wheel|roll-?outs?|dead ?bugs?|hollow|v-?ups?|abs|ab|obliques?|dragon flags?|side bends?)\b/, {abs:1}],
@@ -2791,10 +2880,10 @@ function musclesOf(name){
   const u=userMus(n); let m;
   if(u && u.p){ m={[u.p]:1}; (u.h||[]).forEach(k=>{ if(k!==u.p) m[k]=0.5; }); }
   else if(u && u.skip) m={};
-  else { const hit=MUS_RULES.find(([re])=>re.test(n)); m=hit?hit[1]:{}; }
+  else { const t=plainName(n), hit=MUS_RULES.find(([re])=>re.test(t)); m=hit?hit[1]:{}; }
   _musMemo.set(n,m); return m;
 }
-const musKnown = name => Object.keys(musclesOf(name)).length>0 || !!userMus(name);
+const musKnown = name => /\b(forearms?|wrists?|neck (curl|extension|flexion))/i.test(name) || Object.keys(musclesOf(name)).length>0 || !!userMus(name);
 let musAsk=null, musHelp=[];
 function askMuscle(name){ musAsk=name; const u=userMus(name); const cur=musclesOf(name); musHelp = u && u.h ? [...u.h] : Object.keys(cur).filter(k=>cur[k]<1); renderMusAsk(); }
 function renderMusAsk(){
@@ -2890,7 +2979,7 @@ function exForMuscle(mus, have, pool, sub){
 const SUBS={back:[["lats","Lats"],["upper","Upper back"],["lower","Lower back"]], shoulders:[["front","Front"],["side","Side"],["rear","Rear"]]};
 const SUB_LABEL={lats:"lats", upper:"upper back", lower:"lower back", front:"front delts", side:"side delts", rear:"rear delts"};
 function subFrac(name){
-  const n=String(name||"").toLowerCase(), b={}, s={};
+  const n=plainName(name), b={}, s={};
   if(/\b(pull-?downs?|pull-?ups?|chin-?ups?|straight-arm|pullovers?|lat\b|lats\b|muscle-?ups?)/.test(n)) b.lats=1;
   else if(/\b(shrugs?|high pulls?)\b/.test(n)) b.upper=1;
   else if(/\b(rear delts?|reverse (fly|flye|flyes|flys|pec deck)|face pulls?|pull-?aparts?)\b/.test(n)) b.upper=1;
@@ -3181,7 +3270,7 @@ function parseRoutine(text){
 }
 function pickFromPool(cat, n, taken, used){
   const c=RT_CATS.find(x=>x.k===cat); const low=new Set(taken.map(normEx));
-  const cands=c.pool.map(x=>hasEq(x)?x:autoAlt(x)).filter((x,i,a)=>a.indexOf(x)===i && !low.has(normEx(x)));
+  const cands=c.pool.map(x=>hasEq(x)?x:autoAlt(x)).filter((x,i,a)=>hasEq(x) && a.indexOf(x)===i && !low.has(normEx(x)));
   cands.sort((a,b)=>(used[a]||0)-(used[b]||0) || c.pool.indexOf(a)-c.pool.indexOf(b));
   const out=cands.slice(0,n);
   // 2+ exercises for a muscle: make sure one of them loads the stretch

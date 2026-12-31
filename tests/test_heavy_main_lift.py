@@ -17,7 +17,10 @@ def test_the_days_main_muscle_gets_the_top_set(page):
     finish_setup(page)
     page.evaluate(SETUP)
     # a back day gets two: lats and upper back. Not close grip.
-    assert top(page, "Back / Triceps") == ["Assisted Pull-up Machine", "Chest Supported T Bar Row"]
+    # The assisted machine still leads for lats, but as 6–8s: a top set of 5 needs a loaded lift.
+    assert top(page, "Back / Triceps") == ["Chest Supported T Bar Row"]
+    lat = page.evaluate("buildPlan(localDate(new Date()),'Back / Triceps','comp').items.find(i=>i.name==='Assisted Pull-up Machine').txt")
+    assert "6–8" in lat and "Top set" not in lat
     assert top(page, "Chest / Biceps") == ["Barbell Bench Press"]           # not the overhead press
     assert top(page, "Upper") == ["Incline Barbell Bench Press"]            # never close grip
 
