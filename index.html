@@ -988,7 +988,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.56.3";
+const APP_VERSION = "1.56.4";
 
 /* ================= storage (on this device only) ================= */
 const KEYS = {logs:"tc.logs", lifts:"tc.lifts", prefs:"tc.prefs", profile:"tc.profile", backup:"tc.lastBackup", guide:"tc.guide", cardio:"tc.cardio", fb:"tc.feedback", sess:"tc.sessions", badges:"tc.badges"};
@@ -2175,35 +2175,64 @@ function userList(split, before){
   const pool=[...freq.entries()].sort((a,b)=>b[1]-a[1]).map(([n])=>n);
   return {list, n:days.length, pool, last:days[0]};
 }
+/* Which lift gets the heavy top set (John, Dec 31: "Why would close grip bench ever be a main lift on a heavy day?").
+   The day's main big muscle leads: a row or pulldown on Back / Triceps, a chest press on Chest / Biceps. Arm lifts
+   (close grip, dips) and assisted machines only lead when there's nothing else. Then the strongest. */
+const ARMS=["biceps","triceps"];
+function leadRank(name, split){
+  const m=primaryMus(name)[0], big=coreMus(split).list.filter(k=>!ARMS.includes(k) && (GAP_RANK[k]||3)===1), i=big.indexOf(m);
+  return (!m || ARMS.includes(m) || (GAP_RANK[m]||3)>1 ? 100 : 0) + (isAssisted(name) ? 40 : 0) + (big.length ? (i<0 ? 20 : i) : 0);
+}
+function leadLift(comps, split, before){
+  const strength=n=>{ const st=before && recentStats(n, before); return st ? st.e1 : 0; };
+  return [...comps].sort((a,b)=>leadRank(a,split)-leadRank(b,split) || strength(b)-strength(a))[0];
+}
+// Back days get two heavy lifts, one for the lats (a pulldown or pull-up) and one for the upper back (a row), stronger one first (John, Dec 31).
+const backPart = n => { const b=subFrac(n).back||{}; return primaryMus(n)[0]!=="back" ? null : (b.lats||0)>=0.5 ? "lats" : (b.upper||0)>=0.5 ? "upper" : null; };
+function isBackDay(split, comps){
+  const big=coreMus(split).list.filter(k=>!ARMS.includes(k) && GAP_RANK[k]===1); if(big.length) return big[0]==="back";
+  const m=comps.map(n=>primaryMus(n)[0]).filter(k=>k && !ARMS.includes(k) && GAP_RANK[k]===1); return m.length>0 && m.every(k=>k==="back");
+}
+// {names: the lifts with the heavy ones first, leads: which get a top set}. pool: other lifts you've done on this day, used if last time had no loaded lift for that half of the back.
+function heavyLeads(names, split, before, pool=[]){
+  const comps=names.filter(isCompound), l=leadLift(comps, split, before); if(!l) return {names, leads:[]};
+  if(!isBackDay(split, comps) || !backPart(l)) return {names:[l, ...names.filter(n=>n!==l)], leads:[l]};
+  const pick = part => leadLift(comps.filter(n=>backPart(n)===part && !isAssisted(n)), split, before)
+    || leadLift(pool.filter(n=>isCompound(n) && backPart(n)===part && !isAssisted(n) && hasEq(n)), split, before)
+    || leadLift(comps.filter(n=>backPart(n)===part), split, before);
+  const st=n=>{ const x=before && recentStats(n, before); return x ? x.e1 : 0; };
+  const leads=[pick("lats"), pick("upper")].filter(Boolean).sort((a,b)=>st(b)-st(a));
+  return leads.length ? {names:[...leads, ...names.filter(n=>!leads.includes(n))], leads} : {names:[l, ...names.filter(n=>n!==l)], leads:[l]};
+}
 function planList(split, call, before){
   const t=tmplFor(split, call);
   const u=userList(split, before);
   if(!u.list){
     const r=routineOf(split);
     if(r && call==="comp"){
-      const comps=r.filter(isCompound), isos=r.filter(n=>!isCompound(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
+      const H=heavyLeads(r.filter(isCompound), split, before), comps=H.names, isos=r.filter(n=>!isCompound(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
       const picked=[...comps.slice(0,3), ...isos.slice(0,4)];
       if(picked.length<3) r.forEach(n=>{ if(picked.length<4 && !picked.includes(n)) picked.push(n); });
       const dropped=r.filter(n=>!picked.includes(n));
-      return {names:picked, mine:false, routine:true, n:0, pool:dropped, trimmed:dropped.length};
+      return {names:picked, leads:H.leads, mine:false, routine:true, n:0, pool:dropped, trimmed:dropped.length};
     }
     if(r) return {names:r.slice(0,12), mine:false, routine:true, n:0, pool:[]};
-    return {names:t.slice(0, call==="comp" ? 4 : 5), mine:false, n:0, pool:[]};
+    if(call==="comp") return {...heavyLeads(t.slice(0,4), split, before), mine:false, n:0, pool:[]};
+    return {names:t.slice(0,5), mine:false, n:0, pool:[]};
   }
   if(call==="comp"){
     // Heavy day: your strongest compound leads, then up to 2 more compounds and 4 accessories
     // (was 2: heavy days cut too much weekly volume, and they're the days you're most recovered).
     const comps=u.list.filter(isCompound), isos=u.list.filter(n=>!isCompound(n)).sort((a,b)=>(isStretch(b)?1:0)-(isStretch(a)?1:0));
-    const strength=n=>{ const st=recentStats(n, before); return st ? st.e1 : 0; };
-    const main=[...comps].sort((a,b)=>strength(b)-strength(a))[0];
-    const picked=[...(main?[main]:[]), ...comps.filter(n=>n!==main).slice(0,2), ...isos.slice(0,4)];
+    const {leads}=heavyLeads(u.list, split, before, u.pool);
+    const picked=[...leads, ...comps.filter(n=>!leads.includes(n)).slice(0, 3-Math.max(1,leads.length)), ...isos.slice(0,4)];
     if(picked.length<3) u.list.forEach(n=>{ if(picked.length<4 && !picked.includes(n)) picked.push(n); });
     const fb=fbFor(u.last, split);
     let added=null;
     if(fb && fb.vol==="moreEx"){ added=(fb.mus && exForMuscle(fb.mus, picked, u.list.filter(n=>!picked.includes(n)).concat(u.pool), fb.sub)) || u.list.find(n=>!picked.includes(n)) || u.pool[0] || extraFor(split,"comp",[...picked]); if(added) picked.push(added); }
-    if(fb && fb.vol==="lessEx" && picked.length>3){ const k=fb.drop ? picked.findIndex(n=>sameEx(n,fb.drop)) : -1; if(k>0) picked.splice(k,1); else if(k!==0 && !fb.drop) picked.pop(); }
+    if(fb && fb.vol==="lessEx" && picked.length>3){ const k=fb.drop ? picked.findIndex(n=>sameEx(n,fb.drop)) : -1; if(k>=0 && !leads.includes(picked[k])) picked.splice(k,1); else if(k<0 && !fb.drop) picked.pop(); }
     const dropped=u.list.filter(n=>!picked.includes(n));
-    return {names:picked, mine:true, n:u.n, pool:[...dropped, ...u.pool.filter(n=>n!==added)], last:u.last, trimmed:dropped.length, fb, added};
+    return {names:picked, leads, mine:true, n:u.n, pool:[...dropped, ...u.pool.filter(n=>n!==added && !picked.includes(n))], last:u.last, trimmed:dropped.length, fb, added};
   }
   const fb=fbFor(u.last, split);
   let names=u.list.slice(0,12), pool=[...u.pool], added=null;
@@ -2432,7 +2461,7 @@ function buildPlan(date, split, call){
     if(hs && fb && call==="comp" && p.mine){ if(fb.vol==="more" && (picked===null ? idx<2 : picked)) hs=hs+1; if(fb.vol==="less" && (picked===null ? !isCompound(name) : picked)) hs=Math.max(2,hs-1); }
     if(dl) hs=Math.max(1, Math.round((hs||3)*0.6));
     if(cap && cap[orig]!=null){ hs=Math.min(hs||3, cap[orig]); if(ts) ts=Math.min(ts, cap[orig]); }
-    const rx=rxFor(call, idx, hs, (p.mine||p.routine) ? name : null), st=recentStats(name, date);
+    const isLead=call==="comp" && (p.leads||[]).includes(orig), rx=rxFor(call, isLead ? 0 : idx, hs, (p.mine||p.routine) ? name : null), st=recentStats(name, date);
     let w=null, w2=null, txt, bw=false, rel=null;
     // Volume days progress from your last VOLUME session of this lift, not a heavy one. If the last time was heavy
     // (or you've only done it heavy), go by your estimated max at volume reps instead of adding a rep to a heavy set,
@@ -2462,6 +2491,7 @@ function buildPlan(date, split, call){
       if(fb && call==="comp" && p.mine){ if(fb.feel==="easy") w=roundW(w*1.025); if(fb.feel==="much") w=roundW(w*0.95); }
       if(isFixedBar(name)){ const st2=U()==="kg"?5:10; w=Math.max(st2, Math.round(w/st2)*st2); }
       if(rx.kind==="top"){ w2=roundW(w*0.88); txt=`Top set 1×5 @ <b>${wDisp(name,w)}</b>, then ${rx.back}×6–8 @ <b>${wDisp(name,w2)}</b>`;
+        if((p.leads||[]).length>1 && backPart(name)) txt+=`<div class="ls" style="color:var(--ok-ink)">Your heavy lift for ${backPart(name)==="lats"?"lats":"upper back"}.</div>`;
         txt+=`<div class="ls">Warm up first: ${warmRamp(name,w)}</div>`; }
       else txt=`${rx.label} @ <b>${wDisp(name,w)}</b>`;
       if(heavyRef) txt+=`<div class="ls" style="color:var(--hyper-ink)">Last time was heavy (${fmtW(heavyRef.top.w)}×${heavyRef.top.r}). Volume day: lighter weight, more reps.</div>`;
@@ -2495,7 +2525,7 @@ function buildPlan(date, split, call){
     const tryCap=lim=>{ for(let i=names.length-1;i>=0 && over();i--){ const n=names[i]; if((cap[n]??99)>lim){ const c={...cap,[n]:lim}, t=mk(names,c), e=estMinutes(t,call); if(e<est){ cap=c; items=t; est=e; cappedSet.add(n); } } } };
     // Drop the exercise whose muscle is most doubled-up (a 3rd chest move goes before your only curl). The main lift stays.
     const tryDrop=min=>{ while(over() && names.length>min){ const prim=names.map(n=>primaryMus(n)[0]||n); let k=-1, best=1;
-        for(let i=names.length-1;i>=1;i--){ const c=prim.filter(x=>x===prim[i]).length; if(c>best){ best=c; k=i; } }
+        for(let i=names.length-1;i>=1;i--){ if((p.leads||[]).includes(names[i])) continue; const c=prim.filter(x=>x===prim[i]).length; if(c>best){ best=c; k=i; } }
         if(k<0) k=names.length-1; dropped.push(names[k]); cappedSet.delete(names[k]); names=names.filter((_,j)=>j!==k); items=mk(names,cap); est=estMinutes(items,call); } };
     if(over()){ tryCap(3); tryDrop(4); tryCap(2); tryDrop(3); }
     fit={budget:B, est, capped:cappedSet.size, dropped}; capOut=cap;
